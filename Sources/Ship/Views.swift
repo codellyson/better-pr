@@ -662,12 +662,14 @@ struct LineDiagram: View {
             let y: CGFloat = showLabels ? 12 : geo.size.height / 2
             let stoppedAt = run.stopReason != nil ? run.current : nil
             ZStack(alignment: .topLeading) {
-                Rectangle().fill(Color.secondary.opacity(0.35))
-                    .frame(width: w - 24, height: 2)
-                    .offset(x: 12, y: y - 1)
-                Capsule().fill(stoppedAt == nil ? color : color.opacity(0.45))
-                    .frame(width: step * CGFloat(reach), height: 6)
-                    .offset(x: 12, y: y - 3)
+                ForEach(0..<(stations.count - 1), id: \.self) { i in
+                    let gap: CGFloat = showLabels ? 8 : 6
+                    let x0 = 12 + step * CGFloat(i) + gap
+                    let travelled = i < reach
+                    Capsule().fill(travelled ? (stoppedAt == nil ? color : color.opacity(0.45)) : Color.secondary.opacity(0.35))
+                        .frame(width: max(0, step - 2 * gap), height: travelled ? 6 : 2)
+                        .offset(x: x0, y: y - (travelled ? 3 : 1))
+                }
                 ForEach(stations, id: \.self) { station in
                     let x = 12 + step * CGFloat(index(station))
                     StationDot(state: state(of: station, stoppedAt: stoppedAt), color: color)
@@ -729,9 +731,9 @@ struct StationDot: View {
     var body: some View {
         switch state {
         case .passed:
-            Circle().fill(Color(nsColor: .textBackgroundColor)).overlay(Circle().stroke(color, lineWidth: 3)).frame(width: 13, height: 13)
+            Circle().stroke(color, lineWidth: 3).frame(width: 13, height: 13)
         case .ahead:
-            Circle().fill(Color(nsColor: .textBackgroundColor)).overlay(Circle().stroke(Color.secondary.opacity(0.45), lineWidth: 2)).frame(width: 11, height: 11)
+            Circle().stroke(Color.secondary.opacity(0.45), lineWidth: 2).frame(width: 11, height: 11)
         case .finished:
             Circle().fill(Color.green).frame(width: 20, height: 20)
                 .overlay(Image(systemName: "checkmark").font(.system(size: 9, weight: .heavy)).foregroundStyle(.white))
