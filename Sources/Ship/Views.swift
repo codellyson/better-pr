@@ -1,0 +1,1538 @@
+import AppKit
+import ServiceManagement
+import SwiftUI
+
+enum Place: Hashable {
+    case all, repo(String), history, stopped, accounts
+}
+
+struct MainView: View {
+    @ObservedObject private var store = Store.shared
+    @State private var place: Place? = .all
+    @State private var selected: Run.ID?
+    @State private var selectedMR: OpenMR.ID?
+    @State private var showInspector = false
+    @State private var showShipSheet = false
+    @State private var search = ""
+    @State private var columns: NavigationSplitViewVisibility = .detailOnly
+
+    private var needsOnboarding: Bool { !store.anySignedIn && !store.accounts.values.contains(.checking) && store.offlineHosts.isEmpty }
+
+    var body: some View {
+        NavigationSplitView(columnVisibility: $columns) {
+            List(selection: $place) {
+                Section {
+                    Label("All lines", systemImage: "point.3.connected.trianglepath.dotted").tag(Place.all)
+                    CountRow(title: "Shipped", icon: "clock.arrow.circlepath", count: 0).tag(Place.history)
+                    CountRow(title: "Stopped", icon: "exclamationmark.octagon", count: store.stoppedRuns.count).tag(Place.stopped)
+                }
+                ForEach(store.repoGroups, id: \.title) { group in
+                    Section(group.title) {
+                        ForEach(group.repos) { repo in
+                                RepoRow(repo: repo,
+                                        live: store.runs.filter { $0.project == repo.project && $0.isRunning }.count,
+                                        open: store.mrs.filter { $0.project == repo.project }.count)
+                                    .tag(Place.repo(repo.project))
+                        }
+                    }
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                Button { place = .accounts } label: { AccountsPanel().padding(10).contentShape(Rectangle()) }
+                    .buttonStyle(.plain)
+                    .background(.bar)
+                    .overlay(alignment: .top) { Divider() }
+                    .help("Accounts and what Ship watches")
+            }
+            .navigationSplitViewColumnWidth(min: 210, ideal: 240)
+        } detail: {
+            Group {
+                if needsOnboarding || place == .accounts {
+                    AccountsView(onboarding: needsOnboarding)
+                } else if place == .history {
+                    HistoryView(selected: $selected, stoppedOnly: false)
+                } else if place == .stopped {
+                    HistoryView(selected: $selected, stoppedOnly: true)
+                } else if case .repo(let project) = place, let repo = store.repos.first(where: { $0.project == project }) {
+                    RepoView(repo: repo, search: search, selected: $selected, selectedMR: $selectedMR)
+                } else {
+                    LinesView(search: $search, selected: $selected, selectedMR: $selectedMR, showShipSheet: $showShipSheet)
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .navigation) {
+                    Button { place = place == .accounts ? .all : .accounts } label: {
+                        Label("Accounts", systemImage: store.signedOutHosts.isEmpty && store.offlineHosts.isEmpty ? "person.crop.circle" : "person.crop.circle.badge.exclamationmark")
+                    }
+                    .help("Accounts: sign in, reconnect, switch account")
+                }
+            }
+        }
+        .inspector(isPresented: $showInspector) {
+            Group {
+                if let mr = store.mrs.first(where: { $0.id == selectedMR }) {
+                    MRInspector(mr: mr)
+                } else if let run = store.runs.first(where: { $0.id == selected }) {
+                    RunInspector(run: run)
+                }
+            }
+            .inspectorColumnWidth(min: 320, ideal: 380, max: 520)
+            .overlay(alignment: .topTrailing) {
+                Button { showInspector = false } label: {
+                    Image(systemName: "xmark.circle.fill").font(.title2).foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+                .help("Close (Esc)")
+                .accessibilityLabel("Close details")
+                .padding(10)
+            }
+            .ignoresSafeArea(.container, edges: .top)
+        }
+        .onChange(of: selected) { _, new in
+            if new != nil { selectedMR = nil }
+            showInspector = new != nil || selectedMR != nil
+        }
+        .onChange(of: selectedMR) { _, new in
+            if new != nil { selected = nil }
+            showInspector = new != nil || selected != nil
+        }
+        .onChange(of: store.mrs.map(\.id)) { _, ids in
+            if let id = selectedMR, !ids.isEmpty, !ids.contains(id) { selectedMR = nil }
+        }
+        .onChange(of: showInspector) { _, shown in
+            if !shown { selected = nil; selectedMR = nil }
+        }
+        .navigationTitle(title)
+        .background {
+            Group {
+                Button("") { Task { await store.refreshAll() } }.keyboardShortcut("r")
+                Button("") { store.shipFromClipboard() }.keyboardShortcut("v", modifiers: [.command, .shift])
+                Button("") { showShipSheet = true }.keyboardShortcut("n")
+            }
+            .hidden()
+        }
+        .overlay(alignment: .bottom) {
+            if let notice = store.notice {
+                Text(notice)
+                    .font(.callout)
+                    .lineLimit(2)
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                    .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
+                    .padding(.bottom, 20)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .onTapGesture { store.notice = nil }
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: store.notice)
+        .sheet(isPresented: $showShipSheet) { ShipSheet() }
+        .onAppear {
+            // `open Ship.app --args -startPlace accounts|repo:<project>` lands on that page.
+            switch UserDefaults.standard.string(forKey: "startPlace") {
+            case "accounts": place = .accounts
+            case let p? where p.hasPrefix("repo:"): place = .repo(String(p.dropFirst(5)))
+            default: break
+            }
+            if let mr = UserDefaults.standard.string(forKey: "startMR") { selectedMR = mr }
+        }
+    }
+
+    private var refreshHelp: String {
+        guard let at = store.lastRefreshed else { return "Refresh (⌘R)" }
+        return "Refresh (⌘R) · last refreshed \(at.formatted(date: .omitted, time: .standard))"
+    }
+
+    private var title: String {
+        switch place {
+        case .repo(let p): return store.repos.first { $0.project == p }?.name ?? "Repo"
+        case .history: return "Shipped"
+        case .stopped: return "Stopped"
+        case .accounts: return "Accounts"
+        default: return "Weaver"
+        }
+    }
+}
+
+struct CountRow: View {
+    let title: String
+    let icon: String
+    let count: Int
+
+    var body: some View {
+        HStack {
+            Label(title, systemImage: icon)
+            Spacer()
+            if count > 0 { Text("\(count)").monospacedDigit().foregroundStyle(.secondary) }
+        }
+    }
+}
+
+struct RepoRow: View {
+    let repo: Repo
+    let live: Int
+    let open: Int
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle().fill(Lines.color(repo.name)).frame(width: 10, height: 10)
+            Text(repo.name).lineLimit(1)
+            Spacer()
+            if live > 0 {
+                Image(systemName: "paperplane.fill").font(.caption).foregroundStyle(Lines.color(repo.name))
+            }
+            if open > 0 { Text("\(open)").monospacedDigit().foregroundStyle(.secondary) }
+        }
+        .help("\(repo.path) · \(open) open · default branch \(repo.defaultBranch)")
+    }
+}
+
+struct LiveRunsSection: View {
+    @ObservedObject private var store = Store.shared
+    let runs: [Run]
+    @Binding var selected: Run.ID?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SectionHeader(title: "Live runs", detail: runs.isEmpty ? nil : "\(runs.filter(\.isRunning).count) moving")
+            if runs.isEmpty {
+                Text("No ships running. Pick a ready merge request below and choose Ship, or copy a link and press Ship from Clipboard.")
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 18)
+            } else {
+                ScrollView {
+                    VStack(spacing: 2) {
+                        ForEach(runs) { run in
+                            Button { selected = selected == run.id ? nil : run.id } label: {
+                                RunRow(run: run, eta: store.eta(for: run), isSelected: selected == run.id)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 12)
+                }
+                .frame(maxHeight: min(CGFloat(runs.count) * 74 + 12, 380))
+            }
+        }
+    }
+}
+
+struct MRFilterBar: View {
+    @Binding var mineOnly: Bool
+
+    var body: some View {
+        Picker("Show", selection: $mineOnly) {
+            Text("Everyone").tag(false)
+            Text("Mine").tag(true)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+    }
+}
+
+extension Store {
+    func filtered(_ list: [OpenMR], search: String, mineOnly: Bool) -> [OpenMR] {
+        list.filter { mr in
+            (!mineOnly || mr.author == me(mr.isGitHub ? .github : .gitlab)) &&
+            (search.isEmpty || "\(mr.title) \(mr.repo) \(mr.author) \(mr.source) \(mr.iid)".localizedCaseInsensitiveContains(search))
+        }
+    }
+}
+
+struct LinesView: View {
+    @ObservedObject private var store = Store.shared
+    @Binding var search: String
+    @FocusState private var searching: Bool
+    @Binding var selected: Run.ID?
+    @Binding var selectedMR: OpenMR.ID?
+    @Binding var showShipSheet: Bool
+    @AppStorage("showTeam") private var showTeam = false
+
+    private var all: [OpenMR] { store.filtered(store.mrs, search: search, mineOnly: false) }
+    private var mine: [OpenMR] { all.filter { $0.author == store.me($0.isGitHub ? .github : .gitlab) } }
+    private var team: [OpenMR] { all.filter { $0.author != store.me($0.isGitHub ? .github : .gitlab) } }
+    private var running: [Run] { store.liveRuns }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                HStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Filter by title, repo, author or branch", text: $search)
+                        .textFieldStyle(.plain)
+                        .focused($searching)
+                    if !search.isEmpty {
+                        Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                            .buttonStyle(.plain)
+                            .help("Clear filter")
+                    }
+                }
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                .background(Button("") { searching = true }.keyboardShortcut("f").hidden())
+                Button { Task { await store.refreshAll() } } label: { Image(systemName: "arrow.clockwise") }
+                    .help("Refresh (⌘R)")
+                    .disabled(store.loadingMRs)
+                Button { store.shipFromClipboard() } label: { Label("Ship from Clipboard", systemImage: "doc.on.clipboard") }
+                    .help("Ship the MR or PR link on your clipboard (⇧⌘V)")
+                Button("Ship MR…") { showShipSheet = true }
+                    .buttonStyle(.borderedProminent)
+                    .help("Ship any GitLab MR or GitHub PR by link (⌘N)")
+                }
+                .controlSize(.large)
+                ConnectionBanner()
+                if !running.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("Activity").font(.title3.weight(.semibold))
+                            Spacer()
+                            if running.contains(where: { !$0.isRunning }) {
+                                Button("Clear Finished") { store.clearFinished() }
+                                    .buttonStyle(.borderless)
+                                    .help("Finished and stopped ships also leave on their own after 10 minutes. History keeps them.")
+                            }
+                        }
+                        ForEach(running) { run in
+                            Button { selected = selected == run.id ? nil : run.id } label: {
+                                RunRow(run: run, eta: store.eta(for: run), isSelected: selected == run.id).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("Your merge requests").font(.title3.weight(.semibold))
+                        if store.loadingMRs { ProgressView().controlSize(.small) }
+                    }
+                    if let error = store.mrError { Text(error).foregroundStyle(.red) }
+                    if mine.isEmpty && !store.loadingMRs {
+                        Text(!store.offlineHosts.isEmpty ? "Waiting for the connection to load your merge requests."
+                             : search.isEmpty ? "You have no open merge requests." : "None of yours match \u{201C}\(search)\u{201D}.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(mine) { mr in MergeCard(mr: mr, selected: $selectedMR) }
+                }
+                if !team.isEmpty {
+                    DisclosureGroup(isExpanded: $showTeam) {
+                        VStack(spacing: 10) {
+                            ForEach(team) { mr in MergeCard(mr: mr, selected: $selectedMR) }
+                        }
+                        .padding(.top, 10)
+                    } label: {
+                        Text("Team's merge requests · \(team.count)").font(.title3.weight(.semibold))
+                    }
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: 900, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+    }
+}
+
+struct MergeCard: View {
+    @ObservedObject private var store = Store.shared
+    let mr: OpenMR
+    @Binding var selected: OpenMR.ID?
+    @State private var confirmProd = false
+    @State private var confirmClose = false
+
+    private var prod: String? { store.prodBranches[mr.project]?.first }
+    private var isSelected: Bool { selected == mr.id }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(mr.title).font(.body.weight(.semibold)).lineLimit(2)
+                HStack(spacing: 6) {
+                    Circle().fill(Lines.color(mr.repo)).frame(width: 8, height: 8)
+                    Text(verbatim: "\(mr.repo) \(mr.mark)\(mr.iid)")
+                    Text("·")
+                    AgeText(mr: mr)
+                    Text("·")
+                    StatusText(text: mr.status.text, tone: mr.status.tone)
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 12)
+            Button("Close…") { confirmClose = true }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help("Close this merge request without merging it")
+            MergeButtons(mr: mr, confirmProd: $confirmProd)
+        }
+        .padding(14)
+        .background(isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+        .contentShape(Rectangle())
+        .onTapGesture { selected = isSelected ? nil : mr.id }
+        .help(mr.canShip ? "Click for details" : "Can't merge: \(mr.status.text.lowercased()). Click for details.")
+        .confirmationDialog("Merge \(mr.mark)\(mr.iid) into dev, then dev into \(prod ?? "prd")?", isPresented: $confirmProd) {
+            Button("Merge, then \(prod ?? "prd")") { store.ship(mr.web_url, to: prod) }
+        } message: {
+            Text("Everything already on dev goes to \(prod ?? "prd") too, including teammates' merges.")
+        }
+        .confirmationDialog("Close \(mr.mark)\(mr.iid) without merging?", isPresented: $confirmClose) {
+            Button("Close \(mr.isGitHub ? "Pull Request" : "Merge Request")", role: .destructive) { Task { await store.closeRequest(mr) } }
+        } message: {
+            Text("\(mr.title)\n\nNothing is deleted. You can reopen it in \(mr.isGitHub ? "GitHub" : "GitLab").")
+        }
+        .task(id: mr.project) { if mr.target == "dev" { _ = await store.destinations(for: mr.project) } }
+    }
+}
+
+struct MRTable: View {
+    @ObservedObject private var store = Store.shared
+    let mrs: [OpenMR]
+    @Binding var selection: OpenMR.ID?
+
+    var body: some View {
+        Table(mrs, selection: $selection) {
+            TableColumn("Merge request") { mr in
+                HStack(spacing: 6) {
+                    Text(verbatim: "\(mr.mark)\(mr.iid)").monospacedDigit().foregroundStyle(.secondary)
+                    Text(mr.title).lineLimit(1)
+                }
+            }
+            .width(min: 260, ideal: 420)
+            TableColumn("Line") { mr in
+                HStack(spacing: 6) {
+                    Circle().fill(Lines.color(mr.repo)).frame(width: 8, height: 8)
+                    Text(mr.repo).lineLimit(1)
+                }
+            }
+            .width(min: 140, ideal: 190)
+            TableColumn("Age") { mr in AgeText(mr: mr) }
+                .width(min: 40, ideal: 50)
+            TableColumn("Into") { mr in Text(mr.target).lineLimit(1).foregroundStyle(.secondary) }
+                .width(min: 50, ideal: 70)
+            TableColumn("Author") { mr in Text(mr.author).lineLimit(1) }
+                .width(min: 80, ideal: 120)
+            TableColumn("Status") { mr in StatusText(text: mr.status.text, tone: mr.status.tone) }
+                .width(min: 100, ideal: 130)
+            TableColumn("") { mr in ShipMenu(mr: mr) }
+                .width(min: 170, ideal: 190)
+        }
+        .contextMenu(forSelectionType: OpenMR.ID.self) { ids in
+            if let mr = mrs.first(where: { ids.contains($0.id) }) {
+                Button("Merge into \(mr.target)") { store.ship(mr.web_url) }.disabled(!mr.canShip)
+                Divider()
+                Button(mr.isGitHub ? "Open in GitHub" : "Open in GitLab") { open(mr.web_url) }
+                Button("Copy Link") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(mr.web_url, forType: .string)
+                }
+            }
+        }
+    }
+}
+
+struct RepoView: View {
+    @ObservedObject private var store = Store.shared
+    let repo: Repo
+    let search: String
+    @Binding var selected: Run.ID?
+    @Binding var selectedMR: OpenMR.ID?
+    @State private var loadingBranches = false
+
+    private var runs: [Run] { store.liveRuns.filter { $0.project == repo.project } }
+    private var mrs: [OpenMR] { store.filtered(store.mrs.filter { $0.project == repo.project }, search: search, mineOnly: false) }
+    private var branches: [Branch] { store.branches[repo.project] ?? [] }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Circle().fill(Lines.color(repo.name)).frame(width: 12, height: 12)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(repo.name).font(.title2.weight(.semibold))
+                        Text("\(repo.path) · default branch \(repo.defaultBranch)").font(.callout).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    PromoteButton(repo: repo)
+                    Button(repo.host == .github ? "Open in GitHub" : "Open in GitLab") { open(repo.webURL) }
+                }
+
+                if !runs.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Activity").font(.title3.weight(.semibold))
+                        ForEach(runs) { run in
+                            Button { selected = selected == run.id ? nil : run.id } label: {
+                                RunRow(run: run, eta: store.eta(for: run), isSelected: selected == run.id).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Merge requests").font(.title3.weight(.semibold))
+                    if mrs.isEmpty {
+                        Text("None open.").foregroundStyle(.secondary)
+                    }
+                    ForEach(mrs) { mr in MergeCard(mr: mr, selected: $selectedMR) }
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("Branches without a merge request").font(.title3.weight(.semibold))
+                        if loadingBranches { ProgressView().controlSize(.small) }
+                    }
+                    Text("Pushed in the last 3 weeks and not merged yet.").font(.callout).foregroundStyle(.secondary)
+                    if branches.isEmpty && !loadingBranches {
+                        Text("Nothing waiting. Every recent branch has a merge request.").foregroundStyle(.secondary)
+                    }
+                    ForEach(branches) { b in BranchCard(repo: repo, branch: b) }
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: 900, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .task(id: repo.project) {
+            guard store.branches[repo.project] == nil else { return }
+            loadingBranches = true
+            await store.loadBranches(repo)
+            loadingBranches = false
+        }
+    }
+}
+
+struct BranchCard: View {
+    @ObservedObject private var store = Store.shared
+    let repo: Repo
+    let branch: Branch
+
+    var body: some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(branch.name).font(.body.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                Text([branch.title, branch.author, branch.updated?.formatted(.relative(presentation: .named)) ?? ""]
+                        .filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 12)
+            Button("Open MR") { Task { await store.openRequest(repo, branch, thenShip: false) } }
+                .help("Open a merge request into dev (or \(repo.defaultBranch) when there's no dev), titled with the last commit")
+        }
+        .padding(14)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+struct SectionHeader: View {
+    let title: String
+    var detail: String?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).font(.headline)
+            if let detail { Text(detail).font(.subheadline).foregroundStyle(.secondary).monospacedDigit() }
+            Spacer()
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 18)
+        .padding(.bottom, 10)
+    }
+}
+
+struct ShipMenu: View {
+    @ObservedObject private var store = Store.shared
+    let mr: OpenMR
+
+    private var choice: Binding<String> {
+        Binding(get: { store.destChoice[mr.id] ?? mr.target }, set: { store.destChoice[mr.id] = $0 })
+    }
+
+    private var options: [String] {
+        mr.target == "dev" ? ["dev"] + (store.prodBranches[mr.project] ?? []) : [mr.target]
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Picker("Destination", selection: choice) {
+                ForEach(options, id: \.self) { b in
+                    Text(b == mr.target ? "→ \(b)" : "→ \(b) via dev").tag(b)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .fixedSize()
+            .help("Where this ends up. \(mr.target) merges only into \(mr.target); a production branch merges into dev first, then promotes dev.")
+            Button("Ship") {
+                let dest = choice.wrappedValue
+                store.ship(mr.web_url, to: dest == mr.target ? nil : dest)
+                store.destChoice[mr.id] = nil
+            }
+            .fixedSize()
+            .disabled(!mr.canShip)
+            .help(mr.canShip ? "Ship to \(choice.wrappedValue)" : "Resolve the conflict first")
+        }
+        .task(id: mr.project) { if mr.target == "dev" { _ = await store.destinations(for: mr.project) } }
+    }
+}
+
+struct StatusText: View {
+    let text: String
+    let tone: Tone
+
+    var body: some View {
+        Text(text).foregroundStyle(color).fontWeight(tone == .good || tone == .bad ? .medium : .regular)
+    }
+
+    private var color: Color {
+        switch tone {
+        case .good: return .green
+        case .busy: return .orange
+        case .bad: return .red
+        case .muted: return .secondary
+        }
+    }
+}
+
+struct RunRow: View {
+    let run: Run
+    let eta: TimeInterval?
+    let isSelected: Bool
+
+    var body: some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(run.iid.isEmpty ? run.title : "\(run.mark)\(run.iid) \(run.title)")
+                    .font(.body.weight(.semibold))
+                    .lineLimit(1)
+                Text(subtitle).font(.callout).foregroundStyle(run.stopReason != nil ? .red : .secondary).lineLimit(2)
+                    .help(run.stopReason ?? "")
+            }
+            .frame(width: 260, alignment: .leading)
+            LineDiagram(run: run, color: Lines.color(run.repo), showLabels: true)
+                .frame(height: 40)
+                .opacity(run.isRunning || run.stopReason != nil ? 1 : 0.55)
+            VStack(alignment: .trailing, spacing: 3) {
+                Text(trailing).font(.body.weight(.medium)).monospacedDigit()
+                    .foregroundStyle(run.finishedOK ? Color.green : run.stopReason != nil ? .red : .primary)
+                Text(run.duration.clock).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+            }
+            .frame(width: 84, alignment: .trailing)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 72)
+        .background(isSelected ? Color.accentColor.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(run.iid.isEmpty ? "" : "\(run.mark)\(run.iid) ")\(run.title), \(subtitle), \(trailing), \(run.duration.clock) elapsed")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var subtitle: String {
+        if let reason = run.stopReason { return reason }
+        if run.outcome == .running { return "\(run.repo) · at \(run.label(run.current))" }
+        return "\(run.repo) · \(run.resultLabel)"
+    }
+
+    private var trailing: String {
+        if run.isRunning { return eta.map { "~\(max(1, Int($0 / 60))) min" } ?? "Moving" }
+        return run.finishedOK ? "Done" : run.outcome.label
+    }
+}
+
+struct LineDiagram: View {
+    let run: Run
+    let color: Color
+    let showLabels: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var stations: [Station] { run.stations }
+    private func index(_ s: Station) -> Int { stations.firstIndex(of: s) ?? 0 }
+
+    private var reach: Int {
+        if run.isRunning || run.stopReason != nil { return index(run.current) }
+        return stations.lastIndex { run.done[$0] != nil } ?? 0
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let step = (w - 24) / CGFloat(stations.count - 1)
+            let y: CGFloat = showLabels ? 12 : geo.size.height / 2
+            let stoppedAt = run.stopReason != nil ? run.current : nil
+            ZStack(alignment: .topLeading) {
+                Rectangle().fill(Color.secondary.opacity(0.35))
+                    .frame(width: w - 24, height: 2)
+                    .offset(x: 12, y: y - 1)
+                Capsule().fill(stoppedAt == nil ? color : color.opacity(0.45))
+                    .frame(width: step * CGFloat(reach), height: 6)
+                    .offset(x: 12, y: y - 3)
+                ForEach(stations, id: \.self) { station in
+                    let x = 12 + step * CGFloat(index(station))
+                    StationDot(state: state(of: station, stoppedAt: stoppedAt), color: color)
+                        .position(x: x, y: y)
+                    if showLabels {
+                        Text(run.label(station))
+                            .font(.caption)
+                            .foregroundStyle(station == run.current && run.isRunning ? .primary : .secondary)
+                            .fixedSize()
+                            .position(x: x, y: y + 22)
+                    }
+                }
+                if run.isRunning {
+                    let x = 12 + step * CGFloat(index(run.current))
+                    let size: CGFloat = showLabels ? 20 : 14
+                    if !reduceMotion {
+                        TimelineView(.animation) { ctx in
+                            let t = ctx.date.timeIntervalSinceReferenceDate
+                            let pulse = CGFloat(t.truncatingRemainder(dividingBy: 1.6) / 1.6)
+                            ZStack(alignment: .topLeading) {
+                                if run.current != stations.last {
+                                    Path { p in
+                                        p.move(to: CGPoint(x: x, y: y))
+                                        p.addLine(to: CGPoint(x: x + step, y: y))
+                                    }
+                                    .stroke(color, style: StrokeStyle(lineWidth: 4, lineCap: .round, dash: [3, 9],
+                                                                      dashPhase: -CGFloat((t * 24).truncatingRemainder(dividingBy: 12))))
+                                }
+                                Circle().stroke(color.opacity(Double(1 - pulse)), lineWidth: 2)
+                                    .frame(width: size + pulse * 18, height: size + pulse * 18)
+                                    .position(x: x, y: y)
+                            }
+                        }
+                    }
+                    Circle().fill(color)
+                        .frame(width: size, height: size)
+                        .shadow(color: color.opacity(0.55), radius: 5, y: 1)
+                        .position(x: x, y: y)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: run.current)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func state(of station: Station, stoppedAt: Station?) -> StationDot.State {
+        if station == stoppedAt { return .stopped }
+        if run.finishedOK && station == stations.last { return .finished }
+        if run.done[station] != nil { return .passed }
+        return .ahead
+    }
+}
+
+struct StationDot: View {
+    enum State { case passed, ahead, stopped, finished }
+    let state: State
+    let color: Color
+
+    var body: some View {
+        switch state {
+        case .passed:
+            Circle().fill(Color(nsColor: .textBackgroundColor)).overlay(Circle().stroke(color, lineWidth: 3)).frame(width: 13, height: 13)
+        case .ahead:
+            Circle().fill(Color(nsColor: .textBackgroundColor)).overlay(Circle().stroke(Color.secondary.opacity(0.45), lineWidth: 2)).frame(width: 11, height: 11)
+        case .finished:
+            Circle().fill(Color.green).frame(width: 20, height: 20)
+                .overlay(Image(systemName: "checkmark").font(.system(size: 9, weight: .heavy)).foregroundStyle(.white))
+        case .stopped:
+            Circle().fill(Color.red).frame(width: 18, height: 18)
+                .overlay(Image(systemName: "xmark").font(.system(size: 8, weight: .heavy)).foregroundStyle(.white))
+        }
+    }
+}
+
+struct RunInspector: View {
+    @ObservedObject private var store = Store.shared
+    let run: Run
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Circle().fill(Lines.color(run.repo)).frame(width: 9, height: 9)
+                        Text(run.repo).foregroundStyle(.secondary)
+                    }
+                    Text(run.iid.isEmpty ? run.title : "\(run.mark)\(run.iid) \(run.title)").font(.title3.weight(.semibold))
+                    Text(run.outcome.label + " · started " + run.started.formatted(date: .omitted, time: .shortened))
+                        .foregroundStyle(.secondary)
+                    if let reason = run.stopReason {
+                        Text(reason).foregroundStyle(.red).padding(.top, 2)
+                    }
+                }
+                HStack {
+                    if run.isRunning {
+                        Button("Stop", role: .destructive) { store.stop(run) }
+                    }
+                    if let url = run.webURL, !run.iid.isEmpty {
+                        Button(run.isGitHub ? "Open in GitHub" : "Open in GitLab") { NSWorkspace.shared.open(url) }
+                    }
+                    Button("Show Log") { NSWorkspace.shared.open(run.log) }
+                }
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 7) {
+                    ForEach(run.stations, id: \.self) { station in
+                        GridRow {
+                            Text(run.label(station))
+                            Text(splitText(station)).monospacedDigit().foregroundStyle(.secondary)
+                                .gridColumnAlignment(.trailing)
+                        }
+                    }
+                }
+                if !run.riders.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Going to prd with it · \(run.riders.count)").font(.headline)
+                        ForEach(run.riders, id: \.self) { rider in
+                            Text(rider).font(.callout).lineLimit(2)
+                        }
+                    }
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Log").font(.headline)
+                    Text(run.lines.suffix(14).joined(separator: "\n"))
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func splitText(_ station: Station) -> String {
+        if let s = run.split(station) { return s.clock }
+        if station == run.current && run.isRunning { return "now" }
+        return "—"
+    }
+}
+
+struct HistoryView: View {
+    @ObservedObject private var store = Store.shared
+    @Binding var selected: Run.ID?
+    let stoppedOnly: Bool
+
+    private var finished: [Run] { stoppedOnly ? store.stoppedRuns : store.runs.filter { $0.outcome == .live || $0.outcome == .onDev } }
+
+    var body: some View {
+        if finished.isEmpty {
+            if stoppedOnly {
+                ContentUnavailableView("Nothing stopped", systemImage: "checkmark.circle", description: Text("When a ship stops, it stays here with the reason until you ship it again."))
+            } else {
+                ContentUnavailableView("Nothing shipped yet", systemImage: "clock.arrow.circlepath", description: Text("Finished ships show up here with how long each one took."))
+            }
+        } else {
+            Table(finished, selection: $selected) {
+                TableColumn("When") { run in Text(run.started.formatted(.relative(presentation: .named))) }
+                    .width(min: 100, ideal: 130)
+                TableColumn("MR") { run in Text("\(run.mark)\(run.iid) \(run.title)").lineLimit(1) }
+                    .width(min: 240, ideal: 380)
+                TableColumn("Line") { run in
+                    HStack(spacing: 6) {
+                        Circle().fill(Lines.color(run.repo)).frame(width: 8, height: 8)
+                        Text(run.repo).lineLimit(1)
+                    }
+                }
+                TableColumn("Outcome") { run in
+                    StatusText(text: run.stopReason ?? run.outcome.label, tone: run.outcome == .live ? .good : run.stopReason != nil ? .bad : .muted)
+                        .help(run.stopReason ?? "")
+                }
+                TableColumn("Took") { run in Text(run.duration.clock).monospacedDigit() }
+                    .width(70)
+            }
+        }
+    }
+}
+
+struct MenuBarView: View {
+    @ObservedObject private var store = Store.shared
+    @Environment(\.openWindow) private var openWindow
+    @State private var atLogin = SMAppService.mainApp.status == .enabled
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Weaver").font(.headline)
+                Spacer()
+                Text(store.activeCount == 0 ? "Nothing moving" : "\(store.activeCount) moving")
+                    .foregroundStyle(.secondary).monospacedDigit()
+            }
+            .padding(14)
+            if !store.liveRuns.isEmpty {
+                Divider()
+                VStack(spacing: 10) {
+                    ForEach(store.liveRuns.prefix(6)) { run in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text("\(run.mark)\(run.iid) \(run.title)").lineLimit(1)
+                                Spacer()
+                                Text(run.isRunning ? run.label(run.current) : run.resultLabel)
+                                    .foregroundStyle(run.stopReason != nil ? .red : .secondary)
+                            }
+                            .font(.callout)
+                            LineDiagram(run: run, color: Lines.color(run.repo), showLabels: false)
+                                .frame(height: 20)
+                        }
+                    }
+                }
+                .padding(14)
+            }
+            if let notice = store.notice {
+                Text(notice).font(.callout).foregroundStyle(.secondary).padding(.horizontal, 14).padding(.bottom, 10)
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 2) {
+                MenuRow(title: "Ship from Clipboard", shortcut: "⇧⌘V") { store.shipFromClipboard() }
+                MenuRow(title: "Open Weaver") {
+                    openWindow(id: "main")
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                Toggle("Open at Login", isOn: $atLogin)
+                    .toggleStyle(.checkbox)
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+                    .onChange(of: atLogin) { _, on in
+                        do { try on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister() } catch { atLogin = !on }
+                    }
+                MenuRow(title: "Quit Weaver") { NSApp.terminate(nil) }
+            }
+            .padding(6)
+        }
+        .frame(width: 380)
+    }
+}
+
+struct MenuRow: View {
+    let title: String
+    var shortcut: String?
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                Spacer()
+                if let shortcut { Text(shortcut).foregroundStyle(.secondary) }
+            }
+            .padding(.horizontal, 8).padding(.vertical, 5)
+            .contentShape(Rectangle())
+            .background(hover ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 5))
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+    }
+}
+
+func open(_ url: String) {
+    if let u = URL(string: url) { NSWorkspace.shared.open(u) }
+}
+
+struct ShipSheet: View {
+    @ObservedObject private var store = Store.shared
+    @Environment(\.dismiss) private var dismiss
+    var initialURL: String?
+    @State private var url = ""
+    @State private var destination = "target"
+
+    private var valid: Bool { Store.isRequestLink(url) }
+
+    var body: some View {
+        Form {
+            TextField("Link", text: $url, prompt: Text("GitLab MR or GitHub PR link"))
+            Picker("Destination", selection: $destination) {
+                Text("Its target branch only (usually dev)").tag("target")
+                Divider()
+                ForEach(["prd", "main", "master"], id: \.self) { Text("\($0), via dev").tag($0) }
+            }
+            Text("Via dev: merges into dev, waits for the dev pipeline, then promotes dev to that branch.")
+                .font(.callout).foregroundStyle(.secondary)
+            if !url.isEmpty && !Store.isRequestLink(url) {
+                Text("That isn't a GitLab MR or GitHub PR link.").foregroundStyle(.red)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 460)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(destination == "target" ? "Merge" : "Ship to \(destination)") {
+                    store.ship(url.trimmingCharacters(in: .whitespacesAndNewlines), to: destination == "target" ? nil : destination)
+                    dismiss()
+                }
+                .disabled(!valid)
+            }
+        }
+        .onAppear {
+            let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if let initialURL { url = initialURL } else if Store.isRequestLink(clip) { url = clip }
+        }
+    }
+}
+
+struct AccountsPanel: View {
+    @ObservedObject private var store = Store.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Host.allCases) { host in
+                HStack(spacing: 6) {
+                    AccountIcon(account: store.accounts[host] ?? .checking)
+                    Text(host.name)
+                    Spacer()
+                    Text(store.me(host) ?? (store.accounts[host] == .checking ? "Checking…" : "Not signed in"))
+                        .foregroundStyle(.secondary).lineLimit(1)
+                }
+                .font(.callout)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct AccountIcon: View {
+    let account: Account
+
+    var body: some View {
+        switch account {
+        case .signedIn: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        case .checking: Image(systemName: "circle.dotted").foregroundStyle(.secondary)
+        case .signedOut, .missingTool: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+        case .offline: Image(systemName: "wifi.exclamationmark").foregroundStyle(.orange)
+        }
+    }
+}
+
+struct AccountsView: View {
+    @ObservedObject private var store = Store.shared
+    let onboarding: Bool
+    @State private var signingOut: Host?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(onboarding ? "Welcome to Weaver" : "Accounts").font(.largeTitle.weight(.semibold))
+                    Text("Weaver merges your merge requests once their pipelines pass, then promotes dev to production and waits for that pipeline too. It works through your own GitLab and GitHub sign-ins; it never sees your password or token.")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: 620, alignment: .leading)
+                }
+                HStack(alignment: .top, spacing: 16) {
+                    Step(n: 1, title: "Sign in", text: "To GitLab, GitHub, or both. Terminal opens and finishes the sign-in in your browser.", done: store.anySignedIn)
+                    Step(n: 2, title: "Pick what to watch", text: "The groups and organisations whose repos and merge requests Weaver lists.", done: !store.repos.isEmpty)
+                    Step(n: 3, title: "Ship", text: "Choose Ship on a ready merge request. Weaver tells you when it's live or why it stopped.", done: !store.runs.isEmpty)
+                }
+                ForEach(Host.allCases) { host in
+                    HostCard(host: host, signingOut: $signingOut)
+                }
+                HStack {
+                    Button("Check Again") { Task { await store.refreshAll() } }
+                    if store.loadingMRs { ProgressView().controlSize(.small) }
+                }
+            }
+            .padding(28)
+            .frame(maxWidth: 820, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .confirmationDialog("Sign out of \(signingOut?.name ?? "")?", isPresented: Binding(get: { signingOut != nil }, set: { if !$0 { signingOut = nil } }), presenting: signingOut) { host in
+            Button("Sign Out", role: .destructive) { store.signOut(host) }
+        } message: { host in
+            Text("This signs \(host.tool) out on this Mac, so other tools that use \(host.tool) are signed out too.")
+        }
+    }
+}
+
+struct Step: View {
+    let n: Int
+    let title: String
+    let text: String
+    let done: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                ZStack {
+                    Circle().fill(done ? Color.green : Color.secondary.opacity(0.25)).frame(width: 24, height: 24)
+                    if done {
+                        Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundStyle(.white)
+                    } else {
+                        Text("\(n)").font(.callout.weight(.semibold))
+                    }
+                }
+                Text(title).font(.headline)
+            }
+            Text(text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct HostCard: View {
+    @ObservedObject private var store = Store.shared
+    let host: Host
+    @Binding var signingOut: Host?
+    @State private var newSource = ""
+
+    private var sources: [String] { host == .gitlab ? store.gitlabGroups : store.githubOwners }
+
+    var body: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 8) {
+                    AccountIcon(account: store.accounts[host] ?? .checking).font(.title3)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(host.name).font(.headline)
+                        Text(statusText).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if store.me(host) != nil {
+                        Button("Switch Account…") { store.signIn(host) }
+                        Button("Sign Out…") { signingOut = host }
+                    } else if store.accounts[host] != .checking {
+                        Button("Sign In to \(host.name)…") { store.signIn(host) }
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+                Divider()
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(host == .gitlab ? "Groups to watch" : "Organisations to watch").font(.subheadline.weight(.semibold))
+                    if host == .github, let mine = store.me(.github), !sources.contains(mine) {
+                        HStack {
+                            Text(mine)
+                            Text("your own repos · \(store.repos.filter { $0.host == host && $0.path.hasPrefix(mine + "/") }.count) active")
+                                .foregroundStyle(.secondary).monospacedDigit()
+                            Spacer()
+                        }
+                        .help("Always watched while you're signed in")
+                    }
+                    ForEach(sources, id: \.self) { source in
+                        HStack {
+                            Text(source)
+                            Text("\(store.repos.filter { $0.host == host && $0.path.hasPrefix(source + "/") }.count) active repos")
+                                .foregroundStyle(.secondary).monospacedDigit()
+                            Spacer()
+                            Button { remove(source) } label: { Image(systemName: "minus.circle") }
+                                .buttonStyle(.borderless)
+                                .help("Stop watching \(source)")
+                        }
+                    }
+                    HStack {
+                        TextField(host == .gitlab ? "Add a group, e.g. my-company/backend" : "Add an organisation, e.g. my-company", text: $newSource)
+                            .textFieldStyle(.roundedBorder)
+                            .onSubmit(add)
+                        Button("Add", action: add).disabled(newSource.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+            }
+            .padding(8)
+        }
+    }
+
+    private var statusText: String {
+        switch store.accounts[host] ?? .checking {
+        case .signedIn(let user): return "Signed in as \(user) with \(host.tool)"
+        case .checking: return "Checking…"
+        case .signedOut: return "Not signed in. Weaver uses \(host.tool), the official \(host.name) command-line tool."
+        case .missingTool: return "\(host.tool) isn't installed. Signing in installs it with Homebrew first."
+        case .offline: return "Can't reach \(host.name) right now. You're still signed in; Weaver retries every 30 seconds."
+        }
+    }
+
+    private func add() {
+        let v = newSource.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !v.isEmpty, !sources.contains(v) else { return }
+        if host == .gitlab { store.gitlabGroups.append(v) } else { store.githubOwners.append(v) }
+        newSource = ""
+        Task { await store.refreshAll() }
+    }
+
+    private func remove(_ v: String) {
+        if host == .gitlab { store.gitlabGroups.removeAll { $0 == v } } else { store.githubOwners.removeAll { $0 == v } }
+        Task { await store.refreshAll() }
+    }
+}
+
+extension Store {
+    var repoGroups: [(title: String, repos: [Repo])] {
+        var order: [String] = []
+        var groups: [String: [Repo]] = [:]
+        for repo in repos {
+            let owner = String(repo.path.split(separator: "/").first ?? "")
+            let title = repo.host == .github && owner == me(.github) ? "GitHub · yours" : "\(repo.host.name) · \(owner)"
+            if groups[title] == nil { order.append(title) }
+            groups[title, default: []].append(repo)
+        }
+        return order.map { ($0, groups[$0]!) }
+    }
+}
+
+struct GroupedMRList: View {
+    @ObservedObject private var store = Store.shared
+    let mrs: [OpenMR]
+    @Binding var selection: OpenMR.ID?
+
+    private var groups: [(project: String, repo: String, mrs: [OpenMR])] {
+        Dictionary(grouping: mrs, by: \.project)
+            .map { ($0.key, $0.value[0].repo, $0.value.sorted { $0.iid > $1.iid }) }
+            .sorted { $0.repo.localizedCaseInsensitiveCompare($1.repo) == .orderedAscending }
+    }
+
+    var body: some View {
+        List(selection: $selection) {
+            ForEach(groups, id: \.project) { group in
+                Section {
+                    ForEach(group.mrs) { mr in GroupedMRRow(mr: mr).tag(mr.id) }
+                } header: {
+                    HStack(spacing: 8) {
+                        Circle().fill(Lines.color(group.repo)).frame(width: 10, height: 10)
+                        Text(group.repo).font(.headline).foregroundStyle(.primary)
+                        Text(owner(group.project)).foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(group.mrs.count) open").foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+        .listStyle(.inset(alternatesRowBackgrounds: false))
+    }
+
+    private func owner(_ project: String) -> String {
+        let path = project.hasPrefix("github.com/") ? String(project.dropFirst(11)) : project
+        return (project.hasPrefix("github.com/") ? "GitHub · " : "GitLab · ") + (path.split(separator: "/").first.map(String.init) ?? "")
+    }
+}
+
+struct GroupedMRRow: View {
+    @ObservedObject private var store = Store.shared
+    let mr: OpenMR
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Text(verbatim: "\(mr.mark)\(mr.iid)").monospacedDigit().foregroundStyle(.secondary)
+                .frame(width: 56, alignment: .leading)
+            Text(mr.title).lineLimit(1).layoutPriority(1).frame(minWidth: 180, alignment: .leading)
+            Spacer(minLength: 12)
+            AgeText(mr: mr).frame(width: 44, alignment: .trailing)
+            Text(mr.author).lineLimit(1).foregroundStyle(.secondary).frame(maxWidth: 130, alignment: .leading)
+            StatusText(text: mr.status.text, tone: mr.status.tone).frame(width: 120, alignment: .leading)
+            ShipMenu(mr: mr).frame(width: 190, alignment: .trailing)
+        }
+        .padding(.vertical, 3)
+        .padding(.leading, 18)
+        .contextMenu {
+            Button("Merge into \(mr.target)") { store.ship(mr.web_url) }.disabled(!mr.canShip)
+            Divider()
+            Button(mr.isGitHub ? "Open in GitHub" : "Open in GitLab") { open(mr.web_url) }
+            Button("Copy Link") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(mr.web_url, forType: .string)
+            }
+        }
+    }
+}
+
+struct MRInspector: View {
+    @ObservedObject private var store = Store.shared
+    let mr: OpenMR
+    @State private var open: Set<String> = []
+    @State private var confirmProd = false
+
+    private var detail: MRDetail? { store.details[mr.id] }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Circle().fill(Lines.color(mr.repo)).frame(width: 8, height: 8)
+                        Text(verbatim: "\(mr.repo)  \(mr.mark)\(mr.iid)").foregroundStyle(.secondary)
+                    }
+                    .font(.callout)
+                    Text(mr.title).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.trailing, 24)
+                if let error = store.detailErrors[mr.id] {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Couldn't load the details").font(.headline)
+                        Text("\(mr.isGitHub ? "GitHub" : "GitLab") didn't answer. Usually a network hiccup.")
+                            .foregroundStyle(.secondary)
+                    }
+                    .help(error)
+                    Button("Try Again") { Task { await store.loadDetail(mr) } }
+                } else if let d = detail {
+                    VerdictCard(verdict: Verdict(mr: mr, detail: d))
+                    HStack { MergeButtons(mr: mr, confirmProd: $confirmProd) }
+                        .confirmationDialog("Merge \(mr.mark)\(mr.iid) into dev, then dev into \(store.prodBranches[mr.project]?.first ?? "prd")?", isPresented: $confirmProd) {
+                            Button("Merge, then \(store.prodBranches[mr.project]?.first ?? "prd")") { store.ship(mr.web_url, to: store.prodBranches[mr.project]?.first) }
+                        } message: {
+                            Text("Everything already on dev goes out too, including teammates' merges.")
+                        }
+                    facts(d)
+                    Divider()
+                    section("checks", title: checksTitle(d), tone: checksTone(d), autoOpen: checksTone(d) == .bad) {
+                        ForEach(d.checks.sorted { rank($0.tone) < rank($1.tone) }) { c in
+                            Button { if let u = c.url { Ship.open(u) } } label: {
+                                HStack(spacing: 8) {
+                                    ToneDot(tone: c.tone)
+                                    Text(c.name).lineLimit(1)
+                                    Spacer()
+                                    Text(c.status.lowercased()).foregroundStyle(.secondary)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    section("files", title: "\(d.files.count) file\(d.files.count == 1 ? "" : "s") changed", tone: nil, autoOpen: false) {
+                        ForEach(d.files) { f in
+                            HStack(spacing: 8) {
+                                Text(f.path.components(separatedBy: "/").last ?? f.path).lineLimit(1)
+                                Spacer()
+                                Text("+\(f.additions)").foregroundStyle(.green).monospacedDigit()
+                                Text("−\(f.deletions)").foregroundStyle(.red).monospacedDigit()
+                            }
+                            .help(f.path)
+                        }
+                    }
+                    section("commits", title: "\(d.commits.count) commit\(d.commits.count == 1 ? "" : "s")", tone: nil, autoOpen: false) {
+                        ForEach(d.commits) { c in
+                            Text(c.title).lineLimit(2).help("\(c.author) · \(c.date?.formatted() ?? "")")
+                        }
+                    }
+                    if !d.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        section("description", title: "Description", tone: nil, autoOpen: false) {
+                            Text((try? AttributedString(markdown: d.description, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(d.description))
+                                .textSelection(.enabled)
+                        }
+                    }
+                    Divider()
+                    HStack {
+                        Button(mr.isGitHub ? "Open in GitHub" : "Open in GitLab") { Ship.open(mr.web_url) }
+                        Button("Refresh") { Task { await store.loadDetail(mr) } }
+                    }
+                    .controlSize(.small)
+                } else {
+                    ProgressView().frame(maxWidth: .infinity).padding(.top, 30)
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .task(id: mr.id) { await store.loadDetail(mr) }
+    }
+
+    private func facts(_ d: MRDetail) -> some View {
+        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 8) {
+            fact("Branch", "\(d.source) → \(d.target)")
+            fact("Opened", (mr.age == "new" ? "just now" : "\(mr.age) ago") + " by \(mr.author)")
+            fact("Size", "+\(d.additions) −\(d.deletions) in \(d.files.count) file\(d.files.count == 1 ? "" : "s")")
+            fact("Reviews", d.approvedBy.isEmpty ? (d.review.isEmpty ? "None yet" : d.review) : "Approved by " + d.approvedBy.joined(separator: ", "))
+            if d.comments > 0 { fact("Comments", "\(d.comments)") }
+        }
+        .font(.callout)
+    }
+
+    private func fact(_ label: String, _ value: String) -> some View {
+        GridRow {
+            Text(label).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+            Text(value).lineLimit(2).textSelection(.enabled)
+        }
+    }
+
+    private func section<Content: View>(_ id: String, title: String, tone: Tone?, autoOpen: Bool, @ViewBuilder content: @escaping () -> Content) -> some View {
+        DisclosureGroup(isExpanded: Binding(get: { open.contains(id) || (autoOpen && !open.contains("-" + id)) },
+                                            set: { on in
+                                                if on { open.insert(id); open.remove("-" + id) } else { open.remove(id); open.insert("-" + id) }
+                                            })) {
+            VStack(alignment: .leading, spacing: 6) { content() }
+                .font(.callout)
+                .padding(.top, 6)
+        } label: {
+            HStack(spacing: 6) {
+                if let tone { ToneDot(tone: tone) }
+                Text(title).font(.headline)
+            }
+        }
+    }
+
+    private func checksTitle(_ d: MRDetail) -> String {
+        let failed = d.checks.filter { $0.tone == .bad }.count
+        let running = d.checks.filter { $0.tone == .busy }.count
+        if d.checks.isEmpty { return "No checks" }
+        if failed > 0 { return "\(failed) of \(d.checks.count) checks failed" }
+        if running > 0 { return "\(running) of \(d.checks.count) checks running" }
+        return "All \(d.checks.count) checks passed"
+    }
+
+    private func checksTone(_ d: MRDetail) -> Tone {
+        if d.checks.contains(where: { $0.tone == .bad }) { return .bad }
+        if d.checks.contains(where: { $0.tone == .busy }) { return .busy }
+        return d.checks.isEmpty ? .muted : .good
+    }
+
+    private func rank(_ t: Tone) -> Int { t == .bad ? 0 : t == .busy ? 1 : t == .muted ? 2 : 3 }
+}
+
+struct Verdict {
+    let title: String
+    let detail: String
+    let tone: Tone
+
+    init(mr: OpenMR, detail d: MRDetail) {
+        let failed = d.checks.filter { $0.tone == .bad }
+        let running = d.checks.contains { $0.tone == .busy }
+        if mr.statusText == "Conflict" {
+            (title, detail, tone) = ("Has a merge conflict", "Fix it in \(mr.isGitHub ? "GitHub" : "GitLab"), then ship.", .bad)
+        } else if !failed.isEmpty {
+            (title, detail, tone) = ("\(failed.count == 1 ? "A check" : "\(failed.count) checks") failed",
+                                     failed.prefix(3).map(\.name).joined(separator: ", ") + ". Fix and push before shipping.", .bad)
+        } else if mr.statusText == "Draft" {
+            (title, detail, tone) = ("Still a draft", "Shipping marks it ready first.", .muted)
+        } else if d.review == "Changes requested" {
+            (title, detail, tone) = ("Changes requested", "A reviewer asked for changes.", .bad)
+        } else if !d.review.isEmpty {
+            (title, detail, tone) = (d.review, "It can't merge until it's approved.", .busy)
+        } else if running {
+            (title, detail, tone) = ("Pipeline running", "Ship now and it merges as soon as it passes.", .busy)
+        } else {
+            (title, detail, tone) = ("Ready to ship", "Checks passed and nothing is blocking it.", .good)
+        }
+    }
+}
+
+struct VerdictCard: View {
+    let verdict: Verdict
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon).font(.title2).foregroundStyle(color)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verdict.title).font(.headline)
+                Text(verdict.detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+        .accessibilityElement(children: .combine)
+    }
+
+    private var icon: String {
+        switch verdict.tone {
+        case .good: return "checkmark.circle.fill"
+        case .bad: return "exclamationmark.octagon.fill"
+        case .busy: return "clock.fill"
+        case .muted: return "pencil.circle.fill"
+        }
+    }
+
+    private var color: Color {
+        switch verdict.tone {
+        case .good: return .green
+        case .bad: return .red
+        case .busy: return .orange
+        case .muted: return .secondary
+        }
+    }
+}
+
+struct ToneDot: View {
+    let tone: Tone
+
+    var body: some View {
+        Circle().fill(tone == .good ? Color.green : tone == .bad ? .red : tone == .busy ? .orange : .secondary)
+            .frame(width: 8, height: 8)
+    }
+}
+
+extension String {
+    var nonEmpty: String? { isEmpty ? nil : self }
+}
+
+struct PromoteButton: View {
+    @ObservedObject private var store = Store.shared
+    let repo: Repo
+    @State private var confirming = false
+
+    private var prod: String? { store.prodBranches[repo.project]?.first }
+
+    var body: some View {
+        Group {
+            if let prod {
+                Button("Promote dev → \(prod)…") { confirming = true }
+                    .confirmationDialog("Promote dev to \(prod) in \(repo.name)?", isPresented: $confirming) {
+                        Button("Promote to \(prod)") { store.promote(repo.project, to: prod) }
+                    } message: {
+                        Text("Everything on dev that isn't on \(prod) yet goes out, including your teammates' merges.")
+                    }
+            }
+        }
+        .task(id: repo.project) { _ = await store.destinations(for: repo.project) }
+    }
+}
+
+struct AgeText: View {
+    let mr: OpenMR
+
+    var body: some View {
+        Text(mr.age)
+            .monospacedDigit()
+            .foregroundStyle(mr.isStale ? Color.orange : .secondary)
+            .help(mr.ageHelp + (mr.isStale ? " · open more than 2 weeks" : ""))
+    }
+}
+
+struct ConnectionBanner: View {
+    @ObservedObject private var store = Store.shared
+
+    var body: some View {
+        let offline = store.offlineHosts
+        let signedOut = store.signedOutHosts
+        if !offline.isEmpty || !signedOut.isEmpty {
+            HStack(spacing: 12) {
+                Image(systemName: offline.isEmpty ? "person.crop.circle.badge.exclamationmark" : "wifi.exclamationmark")
+                    .font(.title2).foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(offline.isEmpty ? "Signed out of \(names(signedOut))" : "Can't reach \(names(offline))")
+                        .font(.headline)
+                    Text(offline.isEmpty ? "Sign in again to see and merge those merge requests."
+                                         : "You're still signed in. Showing the last list; Weaver retries every 30 seconds.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Try Again") { Task { await store.refreshAll() } }
+                ForEach(signedOut) { host in
+                    Button("Sign In to \(host.name)…") { store.signIn(host) }.buttonStyle(.borderedProminent)
+                }
+            }
+            .padding(14)
+            .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+        }
+    }
+
+    private func names(_ hosts: [Host]) -> String { hosts.map(\.name).joined(separator: " and ") }
+}
+
+struct MergeButtons: View {
+    @ObservedObject private var store = Store.shared
+    let mr: OpenMR
+    @Binding var confirmProd: Bool
+
+    private var prod: String? { store.prodBranches[mr.project]?.first }
+
+    var body: some View {
+        if mr.target == "dev" {
+            Button("Merge to dev") { store.ship(mr.web_url) }
+                .disabled(!mr.canShip)
+            if let prod {
+                Button("Dev, then \(prod)") { confirmProd = true }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!mr.canShip)
+            }
+        } else {
+            Button("Merge into \(mr.target)") { store.ship(mr.web_url) }
+                .buttonStyle(.borderedProminent)
+                .disabled(!mr.canShip)
+        }
+    }
+}
