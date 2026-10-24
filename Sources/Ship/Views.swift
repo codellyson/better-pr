@@ -391,7 +391,7 @@ struct MergeCard: View {
     private var prod: String? { store.prodBranches[mr.project]?.first }
     private var isSelected: Bool { selected == mr.id }
     private var isShipping: Bool {
-        store.startingShips[mr.web_url] != nil || store.runs.contains {
+        store.startingShips[mr.web_url] != nil || store.recentSuccessfulRun(for: mr) != nil || store.runs.contains {
             $0.isRunning && $0.project == mr.project && $0.iid == String(mr.iid)
         }
     }
@@ -735,12 +735,15 @@ struct RunRow: View {
 
     private var subtitle: String {
         if let reason = run.stopReason { return reason }
-        if run.outcome == .running { return "\(run.repo) · at \(run.label(run.current))" }
-        return "\(run.repo) · \(run.resultLabel)"
+        return "\(run.repo) · \(run.finishedOK ? run.resultLabel : run.statusLabel)"
     }
 
     private var trailing: String {
-        if run.isRunning { return eta.map { "~\(max(1, Int($0 / 60))) min" } ?? "Moving" }
+        if run.isRunning {
+            if run.current == .devCI && run.done[.dev] != nil { return "Merged" }
+            if run.current == .prdCI && run.done[.prd] != nil { return "Merged" }
+            return eta.map { "~\(max(1, Int($0 / 60))) min" } ?? "Moving"
+        }
         return run.finishedOK ? "Done" : run.outcome.label
     }
 }
@@ -861,7 +864,7 @@ struct RunInspector: View {
                         Text(run.repo).foregroundStyle(.secondary)
                     }
                     Text(run.iid.isEmpty ? run.title : "\(run.mark)\(run.iid) \(run.title)").font(.title3.weight(.semibold))
-                    Text(run.outcome.label + " · started " + run.started.formatted(date: .omitted, time: .shortened))
+                    Text(run.statusLabel + " · started " + run.started.formatted(date: .omitted, time: .shortened))
                         .foregroundStyle(.secondary)
                     if let reason = run.stopReason {
                         Text(reason).foregroundStyle(.red).padding(.top, 2)
@@ -940,7 +943,7 @@ struct HistoryView: View {
                     }
                 }
                 TableColumn("Outcome") { run in
-                    StatusText(text: run.stopReason ?? run.outcome.label, tone: run.outcome == .live ? .good : run.stopReason != nil ? .bad : .muted)
+                    StatusText(text: run.statusLabel, tone: run.finishedOK ? .good : run.stopReason != nil ? .bad : .muted)
                         .help(run.stopReason ?? "")
                 }
                 TableColumn("Took") { run in Text(run.duration.clock).monospacedDigit() }
@@ -972,7 +975,7 @@ struct MenuBarView: View {
                             HStack {
                                 Text("\(run.mark)\(run.iid) \(run.title)").lineLimit(1)
                                 Spacer()
-                                Text(run.isRunning ? run.label(run.current) : run.resultLabel)
+                                Text(run.statusLabel).lineLimit(1)
                                     .foregroundStyle(run.stopReason != nil ? .red : .secondary)
                             }
                             .font(.callout)
@@ -1118,21 +1121,46 @@ struct AccountsView: View {
             VStack(alignment: .leading, spacing: 24) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(onboarding ? "Welcome to Weaver" : "Accounts").font(.largeTitle.weight(.semibold))
-                    Text("Weaver merges your merge requests once their pipelines pass, then promotes dev to production and waits for that pipeline too. It works through your own GitLab and GitHub sign-ins; it never sees your password or token.")
+                    Text(onboarding
+                         ? "Weaver merges your merge requests once their pipelines pass, then promotes dev to production and waits for that pipeline too. It works through your own GitLab and GitHub sign-ins; it never sees your password or token."
+                         : "Manage your GitLab and GitHub sign-ins and the repositories Weaver watches.")
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: 620, alignment: .leading)
                 }
-                HStack(alignment: .top, spacing: 16) {
-                    Step(n: 1, title: "Sign in", text: "To GitLab, GitHub, or both. Terminal opens and finishes the sign-in in your browser.", done: store.anySignedIn)
-                    Step(n: 2, title: "Pick what to watch", text: "The groups and organisations whose repos and merge requests Weaver lists.", done: !store.repos.isEmpty)
-                    Step(n: 3, title: "Ship", text: "Choose Ship on a ready merge request. Weaver tells you when it's live or why it stopped.", done: !store.runs.isEmpty)
+                if onboarding {
+                    HStack(alignment: .top, spacing: 16) {
+                        Step(n: 1, title: "Sign in", text: "To GitLab, GitHub, or both. Terminal opens and finishes the sign-in in your browser.", done: store.anySignedIn)
+                        Step(n: 2, title: "Pick what to watch", text: "The groups and organisations whose repos and merge requests Weaver lists.", done: !store.repos.isEmpty)
+                        Step(n: 3, title: "Ship", text: "Choose Ship on a ready merge request. Weaver tells you when it's live or why it stopped.", done: !store.runs.isEmpty)
+                    }
+                } else {
+                    HStack(spacing: 10) {
+                        Image(systemName: summarySymbol)
+                            .foregroundStyle(summaryColor)
+                            .font(.title3)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(summaryTitle).font(.headline)
+                            Text(summaryDetail).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if store.loadingMRs { ProgressView().controlSize(.small) }
+                        Button {
+                            Task { await store.refreshAll() }
+                        } label: {
+                            Label("Check connections", systemImage: "arrow.clockwise")
+                        }
+                        .disabled(store.loadingMRs)
+                        .help("Refresh accounts and watched repositories")
+                    }
                 }
                 ForEach(Host.allCases) { host in
                     HostCard(host: host, signingOut: $signingOut)
                 }
-                HStack {
-                    Button("Check Again") { Task { await store.refreshAll() } }
-                    if store.loadingMRs { ProgressView().controlSize(.small) }
+                if onboarding {
+                    HStack {
+                        Button("Check Again") { Task { await store.refreshAll() } }
+                        if store.loadingMRs { ProgressView().controlSize(.small) }
+                    }
                 }
             }
             .padding(28)
@@ -1144,6 +1172,29 @@ struct AccountsView: View {
         } message: { host in
             Text("This signs \(host.tool) out on this Mac, so other tools that use \(host.tool) are signed out too.")
         }
+    }
+
+    private var summaryTitle: String {
+        if !store.offlineHosts.isEmpty { return "Connection interrupted" }
+        if !store.anySignedIn { return "Sign in to get started" }
+        if store.repos.isEmpty { return "Choose what to watch" }
+        return "Ready to ship"
+    }
+
+    private var summaryDetail: String {
+        if !store.offlineHosts.isEmpty { return "Weaver will retry automatically. Check the account details below." }
+        if !store.anySignedIn { return "Connect GitLab or GitHub below." }
+        if store.repos.isEmpty { return "Add a group or organisation below to see its repositories." }
+        return "\(store.repos.count) repositories available across your connected accounts."
+    }
+
+    private var summarySymbol: String {
+        store.anySignedIn && !store.repos.isEmpty && store.offlineHosts.isEmpty
+            ? "checkmark.circle.fill" : "exclamationmark.circle.fill"
+    }
+
+    private var summaryColor: Color {
+        store.anySignedIn && !store.repos.isEmpty && store.offlineHosts.isEmpty ? .green : .orange
     }
 }
 
@@ -1193,6 +1244,9 @@ struct HostCard: View {
                     if store.me(host) != nil {
                         Button("Switch Account…") { store.signIn(host) }
                         Button("Sign Out…") { signingOut = host }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                            .help("Sign out of \(host.name) on this Mac")
                     } else if store.accounts[host] != .checking {
                         Button("Sign In to \(host.name)…") { store.signIn(host) }
                             .buttonStyle(.borderedProminent)
@@ -1202,22 +1256,23 @@ struct HostCard: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(host == .gitlab ? "Groups to watch" : "Organisations to watch").font(.subheadline.weight(.semibold))
                     if host == .github, let mine = store.me(.github), !sources.contains(mine) {
-                        HStack {
-                            Text(mine)
-                            Text("your own repos · \(store.repos.filter { $0.host == host && $0.path.hasPrefix(mine + "/") }.count) active")
-                                .foregroundStyle(.secondary).monospacedDigit()
+                        HStack(spacing: 8) {
+                            Text(mine).fontWeight(.medium)
+                            Text("Automatically included").foregroundStyle(.secondary)
                             Spacer()
+                            Text("\(repoCount(mine)) repos").foregroundStyle(.secondary).monospacedDigit()
                         }
                         .help("Always watched while you're signed in")
                     }
                     ForEach(sources, id: \.self) { source in
-                        HStack {
-                            Text(source)
-                            Text("\(store.repos.filter { $0.host == host && $0.path.hasPrefix(source + "/") }.count) active repos")
-                                .foregroundStyle(.secondary).monospacedDigit()
+                        HStack(spacing: 8) {
+                            Text(source).fontWeight(.medium)
                             Spacer()
-                            Button { remove(source) } label: { Image(systemName: "minus.circle") }
+                            Text("\(repoCount(source)) repos")
+                                .foregroundStyle(.secondary).monospacedDigit()
+                            Button("Stop watching") { remove(source) }
                                 .buttonStyle(.borderless)
+                                .foregroundStyle(.secondary)
                                 .help("Stop watching \(source)")
                         }
                     }
@@ -1225,7 +1280,8 @@ struct HostCard: View {
                         TextField(host == .gitlab ? "Add a group, e.g. my-company/backend" : "Add an organisation, e.g. my-company", text: $newSource)
                             .textFieldStyle(.roundedBorder)
                             .onSubmit(add)
-                        Button("Add", action: add).disabled(newSource.trimmingCharacters(in: .whitespaces).isEmpty)
+                        Button(host == .gitlab ? "Add group" : "Add organisation", action: add)
+                            .disabled(newSource.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
                 }
             }
@@ -1241,6 +1297,10 @@ struct HostCard: View {
         case .missingTool: return "\(host.tool) isn't installed. Signing in installs it with Homebrew first."
         case .offline: return "Can't reach \(host.name) right now. You're still signed in; Weaver retries every 30 seconds."
         }
+    }
+
+    private func repoCount(_ source: String) -> Int {
+        store.repos.filter { $0.host == host && $0.path.hasPrefix(source + "/") }.count
     }
 
     private func add() {
@@ -1641,6 +1701,7 @@ struct MergeButtons: View {
     private var activeRun: Run? {
         store.runs.first { $0.isRunning && $0.project == mr.project && $0.iid == String(mr.iid) }
     }
+    private var completedRun: Run? { store.recentSuccessfulRun(for: mr) }
 
     var body: some View {
         if let activeRun {
@@ -1656,6 +1717,10 @@ struct MergeButtons: View {
                 ProgressView().controlSize(.small)
                 Text("Starting…").font(.callout).foregroundStyle(.secondary)
             }
+        } else if let completedRun {
+            Label("Done · \(completedRun.resultLabel)", systemImage: "checkmark.circle.fill")
+                .font(.callout.weight(.medium))
+                .foregroundStyle(.green)
         } else if mr.target == "dev" {
             Button("Merge to dev") { store.ship(mr.web_url) }
                 .disabled(!mr.canShip)
@@ -1674,9 +1739,9 @@ struct MergeButtons: View {
     private func shippingLabel(_ run: Run) -> String {
         switch run.current {
         case .mr, .dev: return "Merging…"
-        case .devCI: return "Checking dev…"
+        case .devCI: return "Merged · checking dev CI"
         case .prd: return "Promoting…"
-        case .prdCI: return "Checking \(run.prodBranch)…"
+        case .prdCI: return "Merged · checking \(run.prodBranch) CI"
         case .live: return "Finishing…"
         }
     }

@@ -97,6 +97,24 @@ final class RunLogTests: XCTestCase {
         [10:03:01] on dev
         """)))
         XCTAssertEqual(run.outcome, .onDev)
+        XCTAssertEqual(run.statusLabel, "Done · Merged into dev")
+    }
+
+    func testMergedRunKeepsCIVisibleUntilVerified() throws {
+        let url = try write("""
+        [10:00:00] shipping g/repo !1: t
+        [10:01:00] merged into dev
+        [10:01:01] dev pipeline: running
+        """)
+        try String(getpid()).write(to: url.appendingPathExtension("pid"), atomically: true, encoding: .utf8)
+        let running = try XCTUnwrap(RunLog.parse(url))
+        XCTAssertEqual(running.statusLabel, "Merged into dev · checking CI")
+        XCTAssertFalse(running.finishedOK)
+
+        try FileManager.default.removeItem(at: url.appendingPathExtension("pid"))
+        let interrupted = try XCTUnwrap(RunLog.parse(url))
+        XCTAssertEqual(interrupted.statusLabel, "Merged into dev · CI not confirmed")
+        XCTAssertFalse(interrupted.finishedOK)
     }
 
     func testPromotionStartsAtProd() throws {

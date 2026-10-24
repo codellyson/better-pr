@@ -20,8 +20,7 @@ if [[ ${1:-} == --bg ]]; then
 fi
 
 say() { echo "[$(date +%H:%M:%S)] $*" >&2; }
-notify() { osascript -e "display notification \"$2\" with title \"$1\" sound name \"${3:-Glass}\"" 2>/dev/null || true; }
-die() { say "FAILED: $*"; notify "Weaver: stopped" "$*" Basso; exit 1; }
+die() { say "FAILED: $*"; exit 1; }
 uri() { jq -rn --arg v "$1" '$v|@uri'; }
 
 promote=""
@@ -177,7 +176,6 @@ promote_dev() {
   say "merged into $prod"
   wait_branch "$prod" "$sha"
   say "LIVE: dev promoted to $prod"
-  notify "Weaver: dev is live on $prod" "$proj"
 }
 
 if [[ -n $promote ]]; then
@@ -210,8 +208,6 @@ if [[ $base == dev && -n $dest && $dest != dev ]]; then
 fi
 if [[ $base == dev ]]; then
   say "on dev"
-  notify "Weaver: merged into dev" "$title"
   exit 0
 fi
 say "LIVE: $title"
-notify "Weaver: merged into $base" "$title"

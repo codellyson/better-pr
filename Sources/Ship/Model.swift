@@ -73,6 +73,24 @@ struct Run: Identifiable, Equatable {
         }
     }
 
+    var statusLabel: String {
+        if finishedOK { return "Done · \(resultLabel)" }
+        if isRunning {
+            switch current {
+            case .mr, .dev: return "Merging…"
+            case .devCI: return "Merged into dev · checking CI"
+            case .prd: return "Promoting to \(prodBranch)…"
+            case .prdCI: return "Merged into \(prodBranch) · checking CI"
+            case .live: return "Finishing…"
+            }
+        }
+        if outcome == .interrupted {
+            if done[.prd] != nil { return "Merged into \(prodBranch) · CI not confirmed" }
+            if done[.dev] != nil { return "Merged into dev · CI not confirmed" }
+        }
+        return stopReason ?? outcome.label
+    }
+
     func label(_ station: Station) -> String {
         switch station {
         case .prd: return prodBranch
@@ -565,6 +583,7 @@ final class Store: ObservableObject {
     static let shared = Store()
 
     private var timers: [Timer] = []
+    private let launchedAt = Date()
 
     static let engine: URL = Bundle.main.url(forResource: "ship", withExtension: nil)
         ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("bin/ship")
@@ -594,6 +613,14 @@ final class Store: ObservableObject {
     }
 
     var activeCount: Int { runs.filter(\.isRunning).count }
+
+    func recentSuccessfulRun(for mr: OpenMR) -> Run? {
+        runs.first { run in
+            guard run.finishedOK, run.project == mr.project, run.iid == String(mr.iid),
+                  let ended = run.ended, Date().timeIntervalSince(ended) < 600 else { return false }
+            return mr.updated.map { $0 <= ended } ?? true
+        }
+    }
 
     var watchedGitHubOwners: [String] {
         guard let mine = me(.github), !githubOwners.contains(mine) else { return githubOwners }
@@ -680,7 +707,9 @@ final class Store: ObservableObject {
 
     func reloadRuns() {
         let fresh = RunLog.loadAll()
+        let notifications = RunNotifications.newlyFinished(before: runs, after: fresh, launchedAt: launchedAt)
         if fresh != runs { runs = fresh }
+        for run in notifications { RunNotifications.deliver(run) }
         let pending = startingShips.filter { url, started in
             !fresh.contains { $0.webURL?.absoluteString == url && $0.started >= started.addingTimeInterval(-2) }
         }
