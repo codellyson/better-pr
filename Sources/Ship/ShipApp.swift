@@ -54,13 +54,17 @@ enum MenuBarMark {
     private static func draw(running: Bool) -> NSImage {
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
             guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
-            let start = CGPoint(x: 3, y: 5), bend = CGPoint(x: 8.5, y: 5), end = CGPoint(x: 14.5, y: 13)
+            let top = CGPoint(x: 3, y: 15)
+            let bottom = CGPoint(x: 3, y: 3)
+            let junction = CGPoint(x: 9, y: 9)
+            let end = CGPoint(x: 15, y: 9)
             ctx.setStrokeColor(.black)
             ctx.setFillColor(.black)
-            ctx.setLineWidth(2)
+            ctx.setLineWidth(1.8)
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
-            ctx.move(to: start); ctx.addLine(to: bend); ctx.addLine(to: end)
+            ctx.move(to: top); ctx.addLine(to: junction)
+            ctx.move(to: bottom); ctx.addLine(to: junction); ctx.addLine(to: end)
             ctx.strokePath()
 
             func ring(_ p: CGPoint, _ r: CGFloat) {
@@ -68,12 +72,13 @@ enum MenuBarMark {
                 ctx.setBlendMode(.clear); ctx.fillEllipse(in: box)
                 ctx.setBlendMode(.normal); ctx.setLineWidth(1.4); ctx.strokeEllipse(in: box.insetBy(dx: 0.7, dy: 0.7))
             }
-            ring(start, 2.4)
-            ring(bend, 2.4)
+            ring(top, 2)
+            ring(bottom, 2)
+            ctx.fillEllipse(in: CGRect(x: junction.x - 1, y: junction.y - 1, width: 2, height: 2))
             if running {
-                ctx.fillEllipse(in: CGRect(x: end.x - 3.3, y: end.y - 3.3, width: 6.6, height: 6.6))
+                ctx.fillEllipse(in: CGRect(x: end.x - 2.4, y: end.y - 2.4, width: 4.8, height: 4.8))
             } else {
-                ring(end, 3.3)
+                ring(end, 2.4)
             }
             return true
         }

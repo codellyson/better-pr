@@ -11,10 +11,10 @@ struct MainView: View {
     @State private var place: Place? = .all
     @State private var selected: Run.ID?
     @State private var selectedMR: OpenMR.ID?
-    @State private var showInspector = false
     @State private var showShipSheet = false
     @State private var search = ""
     @State private var columns: NavigationSplitViewVisibility = .detailOnly
+    @State private var groupExpansion: [String: Bool] = [:]
 
     private var needsOnboarding: Bool { !store.anySignedIn && !store.accounts.values.contains(.checking) && store.offlineHosts.isEmpty }
 
@@ -23,20 +23,38 @@ struct MainView: View {
             List(selection: $place) {
                 Section {
                     Label("All lines", systemImage: "point.3.connected.trianglepath.dotted").tag(Place.all)
-                    CountRow(title: "Shipped", icon: "clock.arrow.circlepath", count: 0).tag(Place.history)
+                    CountRow(title: "Shipped", icon: "clock.arrow.circlepath", count: store.runs.filter { $0.outcome == .live || $0.outcome == .onDev }.count).tag(Place.history)
                     CountRow(title: "Stopped", icon: "exclamationmark.octagon", count: store.stoppedRuns.count).tag(Place.stopped)
                 }
-                ForEach(store.repoGroups, id: \.title) { group in
-                    Section(group.title) {
+                ForEach(store.repoGroups) { group in
+                    Section(isExpanded: expanded(group)) {
                         ForEach(group.repos) { repo in
-                                RepoRow(repo: repo,
-                                        live: store.runs.filter { $0.project == repo.project && $0.isRunning }.count,
-                                        open: store.mrs.filter { $0.project == repo.project }.count)
-                                    .tag(Place.repo(repo.project))
+                            RepoRow(repo: repo,
+                                    live: store.runs.filter { $0.project == repo.project && $0.isRunning }.count,
+                                    open: store.mrs.filter { $0.project == repo.project }.count)
+                                .tag(Place.repo(repo.project))
                         }
+                    } header: {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(group.owner)
+                                .font(.callout.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                            Spacer(minLength: 4)
+                            Text(group.host.name)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Text("\(group.repos.count)")
+                                .font(.caption2)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                        .textCase(nil)
+                        .padding(.top, 12)
                     }
                 }
             }
+            .listStyle(.sidebar)
             .safeAreaInset(edge: .bottom) {
                 Button { place = .accounts } label: { AccountsPanel().padding(10).contentShape(Rectangle()) }
                     .buttonStyle(.plain)
@@ -44,7 +62,7 @@ struct MainView: View {
                     .overlay(alignment: .top) { Divider() }
                     .help("Accounts and what Ship watches")
             }
-            .navigationSplitViewColumnWidth(min: 210, ideal: 240)
+            .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 320)
         } detail: {
             Group {
                 if needsOnboarding || place == .accounts {
@@ -68,7 +86,7 @@ struct MainView: View {
                 }
             }
         }
-        .inspector(isPresented: $showInspector) {
+        .inspector(isPresented: inspectorPresented) {
             Group {
                 if let mr = store.mrs.first(where: { $0.id == selectedMR }) {
                     MRInspector(mr: mr)
@@ -77,31 +95,31 @@ struct MainView: View {
                 }
             }
             .inspectorColumnWidth(min: 320, ideal: 380, max: 520)
-            .overlay(alignment: .topTrailing) {
-                Button { showInspector = false } label: {
-                    Image(systemName: "xmark.circle.fill").font(.title2).foregroundStyle(.secondary)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { closeInspector() } label: {
+                        Label("Close details", systemImage: "xmark.circle.fill")
+                    }
+                    .labelStyle(.iconOnly)
+                    .keyboardShortcut(.cancelAction)
+                    .help("Close details (Esc)")
                 }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.cancelAction)
-                .help("Close (Esc)")
-                .accessibilityLabel("Close details")
-                .padding(10)
             }
-            .ignoresSafeArea(.container, edges: .top)
         }
         .onChange(of: selected) { _, new in
             if new != nil { selectedMR = nil }
-            showInspector = new != nil || selectedMR != nil
+        }
+        .onChange(of: place) { _, new in
+            if case .repo(let project) = new,
+               let group = store.repoGroups.first(where: { $0.repos.contains(where: { $0.project == project }) }) {
+                groupExpansion[group.id] = true
+            }
         }
         .onChange(of: selectedMR) { _, new in
             if new != nil { selected = nil }
-            showInspector = new != nil || selected != nil
         }
         .onChange(of: store.mrs.map(\.id)) { _, ids in
             if let id = selectedMR, !ids.isEmpty, !ids.contains(id) { selectedMR = nil }
-        }
-        .onChange(of: showInspector) { _, shown in
-            if !shown { selected = nil; selectedMR = nil }
         }
         .navigationTitle(title)
         .background {
@@ -143,6 +161,21 @@ struct MainView: View {
         return "Refresh (⌘R) · last refreshed \(at.formatted(date: .omitted, time: .standard))"
     }
 
+    private func expanded(_ group: RepoGroup) -> Binding<Bool> {
+        Binding(get: { groupExpansion[group.id] ?? (group.repos.count <= 12 || store.repoGroups.count == 1) },
+                set: { groupExpansion[group.id] = $0 })
+    }
+
+    private var inspectorPresented: Binding<Bool> {
+        Binding(get: { selected != nil || selectedMR != nil },
+                set: { if !$0 { closeInspector() } })
+    }
+
+    private func closeInspector() {
+        selected = nil
+        selectedMR = nil
+    }
+
     private var title: String {
         switch place {
         case .repo(let p): return store.repos.first { $0.project == p }?.name ?? "Repo"
@@ -175,14 +208,16 @@ struct RepoRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Circle().fill(Lines.color(repo.name)).frame(width: 10, height: 10)
-            Text(repo.name).lineLimit(1)
+            Circle().fill(Lines.color(repo.name)).frame(width: 9, height: 9)
+            Text(repo.name).lineLimit(1).truncationMode(.middle)
             Spacer()
             if live > 0 {
                 Image(systemName: "paperplane.fill").font(.caption).foregroundStyle(Lines.color(repo.name))
             }
-            if open > 0 { Text("\(open)").monospacedDigit().foregroundStyle(.secondary) }
+            if open > 0 { Text("\(open)").font(.caption).monospacedDigit().foregroundStyle(.secondary) }
         }
+        .font(.callout)
+        .padding(.vertical, 3)
         .help("\(repo.path) · \(open) open · default branch \(repo.defaultBranch)")
     }
 }
@@ -258,31 +293,38 @@ struct LinesView: View {
     private var running: [Run] { store.liveRuns }
 
     var body: some View {
+        GeometryReader { geometry in
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                HStack(spacing: 10) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Filter by title, repo, author or branch", text: $search)
-                        .textFieldStyle(.plain)
-                        .focused($searching)
-                    if !search.isEmpty {
-                        Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                            .buttonStyle(.plain)
-                            .help("Clear filter")
+                let toolbarLayout = geometry.size.width < 850
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                    : AnyLayout(HStackLayout(spacing: 10))
+                toolbarLayout {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        TextField("Filter by title, repo, author or branch", text: $search)
+                            .textFieldStyle(.plain)
+                            .focused($searching)
+                        if !search.isEmpty {
+                            Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                                .buttonStyle(.plain)
+                                .help("Clear filter")
+                        }
                     }
-                }
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-                .background(Button("") { searching = true }.keyboardShortcut("f").hidden())
-                Button { Task { await store.refreshAll() } } label: { Image(systemName: "arrow.clockwise") }
-                    .help("Refresh (⌘R)")
-                    .disabled(store.loadingMRs)
-                Button { store.shipFromClipboard() } label: { Label("Ship from Clipboard", systemImage: "doc.on.clipboard") }
-                    .help("Ship the MR or PR link on your clipboard (⇧⌘V)")
-                Button("Ship MR…") { showShipSheet = true }
-                    .buttonStyle(.borderedProminent)
-                    .help("Ship any GitLab MR or GitHub PR by link (⌘N)")
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                    .background(Button("") { searching = true }.keyboardShortcut("f").hidden())
+                    .frame(maxWidth: .infinity)
+                    HStack(spacing: 10) {
+                        Button { Task { await store.refreshAll() } } label: { Image(systemName: "arrow.clockwise") }
+                            .help("Refresh (⌘R)")
+                            .disabled(store.loadingMRs)
+                        Button { store.shipFromClipboard() } label: { Label("Ship from Clipboard", systemImage: "doc.on.clipboard") }
+                            .help("Ship the MR or PR link on your clipboard (⇧⌘V)")
+                        Button("Ship MR…") { showShipSheet = true }
+                            .buttonStyle(.borderedProminent)
+                            .help("Ship any GitLab MR or GitHub PR by link (⌘N)")
+                    }
                 }
                 .controlSize(.large)
                 ConnectionBanner()
@@ -299,7 +341,8 @@ struct LinesView: View {
                         }
                         ForEach(running) { run in
                             Button { selected = selected == run.id ? nil : run.id } label: {
-                                RunRow(run: run, eta: store.eta(for: run), isSelected: selected == run.id).contentShape(Rectangle())
+                                RunRow(run: run, eta: store.eta(for: run), isSelected: selected == run.id,
+                                       compact: geometry.size.width < 700).contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                         }
@@ -316,12 +359,12 @@ struct LinesView: View {
                              : search.isEmpty ? "You have no open merge requests." : "None of yours match \u{201C}\(search)\u{201D}.")
                             .foregroundStyle(.secondary)
                     }
-                    ForEach(mine) { mr in MergeCard(mr: mr, selected: $selectedMR) }
+                    ForEach(mine) { mr in MergeCard(mr: mr, selected: $selectedMR, compact: geometry.size.width < 700) }
                 }
                 if !team.isEmpty {
                     DisclosureGroup(isExpanded: $showTeam) {
                         VStack(spacing: 10) {
-                            ForEach(team) { mr in MergeCard(mr: mr, selected: $selectedMR) }
+                            ForEach(team) { mr in MergeCard(mr: mr, selected: $selectedMR, compact: geometry.size.width < 700) }
                         }
                         .padding(.top, 10)
                     } label: {
@@ -330,8 +373,9 @@ struct LinesView: View {
                 }
             }
             .padding(24)
-            .frame(maxWidth: 900, alignment: .leading)
-            .frame(maxWidth: .infinity)
+            .frame(width: min(900, geometry.size.width), alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .top)
+        }
         }
     }
 }
@@ -340,14 +384,51 @@ struct MergeCard: View {
     @ObservedObject private var store = Store.shared
     let mr: OpenMR
     @Binding var selected: OpenMR.ID?
+    var compact = false
     @State private var confirmProd = false
     @State private var confirmClose = false
 
     private var prod: String? { store.prodBranches[mr.project]?.first }
     private var isSelected: Bool { selected == mr.id }
+    private var isShipping: Bool {
+        store.startingShips[mr.web_url] != nil || store.runs.contains {
+            $0.isRunning && $0.project == mr.project && $0.iid == String(mr.iid)
+        }
+    }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 16) {
+        Group {
+            if compact {
+                VStack(alignment: .leading, spacing: 10) {
+                    detailsButton
+                    HStack { MergeButtons(mr: mr, confirmProd: $confirmProd) }
+                    closeButton
+                }
+            } else {
+                HStack(alignment: .center, spacing: 16) {
+                    detailsButton
+                    closeButton
+                    MergeButtons(mr: mr, confirmProd: $confirmProd)
+                }
+            }
+        }
+        .padding(14)
+        .background(isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+        .confirmationDialog("Merge \(mr.mark)\(mr.iid) into dev, then dev into \(prod ?? "prd")?", isPresented: $confirmProd) {
+            Button("Merge, then \(prod ?? "prd")") { store.ship(mr.web_url, to: prod) }
+        } message: {
+            Text("Everything already on dev goes to \(prod ?? "prd") too, including teammates' merges.")
+        }
+        .confirmationDialog("Close \(mr.mark)\(mr.iid) without merging?", isPresented: $confirmClose) {
+            Button("Close \(mr.isGitHub ? "Pull Request" : "Merge Request")", role: .destructive) { Task { await store.closeRequest(mr) } }
+        } message: {
+            Text("\(mr.title)\n\nNothing is deleted. You can reopen it in \(mr.isGitHub ? "GitHub" : "GitLab").")
+        }
+        .task(id: mr.project) { if mr.target == "dev" { _ = await store.destinations(for: mr.project) } }
+    }
+
+    private var detailsButton: some View {
+        Button { selected = isSelected ? nil : mr.id } label: {
             VStack(alignment: .leading, spacing: 4) {
                 Text(mr.title).font(.body.weight(.semibold)).lineLimit(2)
                 HStack(spacing: 6) {
@@ -361,29 +442,20 @@ struct MergeCard: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
             }
-            Spacer(minLength: 12)
-            Button("Close…") { confirmClose = true }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
-                .help("Close this merge request without merging it")
-            MergeButtons(mr: mr, confirmProd: $confirmProd)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
-        .padding(14)
-        .background(isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
-        .contentShape(Rectangle())
-        .onTapGesture { selected = isSelected ? nil : mr.id }
-        .help(mr.canShip ? "Click for details" : "Can't merge: \(mr.status.text.lowercased()). Click for details.")
-        .confirmationDialog("Merge \(mr.mark)\(mr.iid) into dev, then dev into \(prod ?? "prd")?", isPresented: $confirmProd) {
-            Button("Merge, then \(prod ?? "prd")") { store.ship(mr.web_url, to: prod) }
-        } message: {
-            Text("Everything already on dev goes to \(prod ?? "prd") too, including teammates' merges.")
-        }
-        .confirmationDialog("Close \(mr.mark)\(mr.iid) without merging?", isPresented: $confirmClose) {
-            Button("Close \(mr.isGitHub ? "Pull Request" : "Merge Request")", role: .destructive) { Task { await store.closeRequest(mr) } }
-        } message: {
-            Text("\(mr.title)\n\nNothing is deleted. You can reopen it in \(mr.isGitHub ? "GitHub" : "GitLab").")
-        }
-        .task(id: mr.project) { if mr.target == "dev" { _ = await store.destinations(for: mr.project) } }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(isSelected ? "Close" : "View") details for \(mr.mark)\(mr.iid): \(mr.title)")
+        .help(mr.canShip ? "View details" : "Can't merge: \(mr.status.text.lowercased()). View details.")
+    }
+
+    private var closeButton: some View {
+        Button("Close…") { confirmClose = true }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .disabled(isShipping)
+            .help("Close this merge request without merging it")
     }
 }
 
@@ -446,17 +518,25 @@ struct RepoView: View {
     private var branches: [Branch] { store.branches[repo.project] ?? [] }
 
     var body: some View {
+        GeometryReader { geometry in
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Circle().fill(Lines.color(repo.name)).frame(width: 12, height: 12)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(repo.name).font(.title2.weight(.semibold))
-                        Text("\(repo.path) · default branch \(repo.defaultBranch)").font(.callout).foregroundStyle(.secondary)
+                let headerLayout = geometry.size.width < 700
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
+                headerLayout {
+                    HStack(spacing: 10) {
+                        Circle().fill(Lines.color(repo.name)).frame(width: 12, height: 12)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(repo.name).font(.title2.weight(.semibold))
+                            Text("\(repo.path) · default branch \(repo.defaultBranch)").font(.callout).foregroundStyle(.secondary)
+                        }
                     }
-                    Spacer()
-                    PromoteButton(repo: repo)
-                    Button(repo.host == .github ? "Open in GitHub" : "Open in GitLab") { open(repo.webURL) }
+                    HStack {
+                        Spacer(minLength: 0)
+                        PromoteButton(repo: repo)
+                        Button(repo.host == .github ? "Open in GitHub" : "Open in GitLab") { open(repo.webURL) }
+                    }
                 }
 
                 if !runs.isEmpty {
@@ -464,7 +544,8 @@ struct RepoView: View {
                         Text("Activity").font(.title3.weight(.semibold))
                         ForEach(runs) { run in
                             Button { selected = selected == run.id ? nil : run.id } label: {
-                                RunRow(run: run, eta: store.eta(for: run), isSelected: selected == run.id).contentShape(Rectangle())
+                                RunRow(run: run, eta: store.eta(for: run), isSelected: selected == run.id,
+                                       compact: geometry.size.width < 700).contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                         }
@@ -476,7 +557,7 @@ struct RepoView: View {
                     if mrs.isEmpty {
                         Text("None open.").foregroundStyle(.secondary)
                     }
-                    ForEach(mrs) { mr in MergeCard(mr: mr, selected: $selectedMR) }
+                    ForEach(mrs) { mr in MergeCard(mr: mr, selected: $selectedMR, compact: geometry.size.width < 700) }
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
@@ -492,8 +573,9 @@ struct RepoView: View {
                 }
             }
             .padding(24)
-            .frame(maxWidth: 900, alignment: .leading)
-            .frame(maxWidth: .infinity)
+            .frame(width: min(900, geometry.size.width), alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .top)
+        }
         }
         .task(id: repo.project) {
             guard store.branches[repo.project] == nil else { return }
@@ -600,33 +682,55 @@ struct RunRow: View {
     let run: Run
     let eta: TimeInterval?
     let isSelected: Bool
+    var compact = false
 
     var body: some View {
-        HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(run.iid.isEmpty ? run.title : "\(run.mark)\(run.iid) \(run.title)")
-                    .font(.body.weight(.semibold))
-                    .lineLimit(1)
-                Text(subtitle).font(.callout).foregroundStyle(run.stopReason != nil ? .red : .secondary).lineLimit(2)
-                    .help(run.stopReason ?? "")
+        Group {
+            if compact {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .top, spacing: 12) {
+                        titleBlock
+                        Spacer(minLength: 0)
+                        timingBlock
+                    }
+                    LineDiagram(run: run, color: Lines.color(run.repo), showLabels: false)
+                        .frame(height: 20)
+                        .opacity(run.isRunning || run.stopReason != nil ? 1 : 0.55)
+                }
+            } else {
+                HStack(spacing: 16) {
+                    titleBlock.frame(width: 260, alignment: .leading)
+                    LineDiagram(run: run, color: Lines.color(run.repo), showLabels: true)
+                        .frame(height: 40)
+                        .opacity(run.isRunning || run.stopReason != nil ? 1 : 0.55)
+                    timingBlock.frame(width: 84, alignment: .trailing)
+                }
             }
-            .frame(width: 260, alignment: .leading)
-            LineDiagram(run: run, color: Lines.color(run.repo), showLabels: true)
-                .frame(height: 40)
-                .opacity(run.isRunning || run.stopReason != nil ? 1 : 0.55)
-            VStack(alignment: .trailing, spacing: 3) {
-                Text(trailing).font(.body.weight(.medium)).monospacedDigit()
-                    .foregroundStyle(run.finishedOK ? Color.green : run.stopReason != nil ? .red : .primary)
-                Text(run.duration.clock).font(.callout).foregroundStyle(.secondary).monospacedDigit()
-            }
-            .frame(width: 84, alignment: .trailing)
         }
         .padding(.horizontal, 12)
-        .frame(height: 72)
+        .frame(height: compact ? 86 : 72)
         .background(isSelected ? Color.accentColor.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(run.iid.isEmpty ? "" : "\(run.mark)\(run.iid) ")\(run.title), \(subtitle), \(trailing), \(run.duration.clock) elapsed")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(run.iid.isEmpty ? run.title : "\(run.mark)\(run.iid) \(run.title)")
+                .font(.body.weight(.semibold))
+                .lineLimit(1)
+            Text(subtitle).font(.callout).foregroundStyle(run.stopReason != nil ? .red : .secondary).lineLimit(compact ? 1 : 2)
+                .help(run.stopReason ?? "")
+        }
+    }
+
+    private var timingBlock: some View {
+        VStack(alignment: .trailing, spacing: 3) {
+            Text(trailing).font(.body.weight(.medium)).monospacedDigit()
+                .foregroundStyle(run.finishedOK ? Color.green : run.stopReason != nil ? .red : .primary)
+            Text(run.duration.clock).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+        }
     }
 
     private var subtitle: String {
@@ -1154,17 +1258,30 @@ struct HostCard: View {
 }
 
 extension Store {
-    var repoGroups: [(title: String, repos: [Repo])] {
+    var repoGroups: [RepoGroup] {
         var order: [String] = []
         var groups: [String: [Repo]] = [:]
         for repo in repos {
             let owner = String(repo.path.split(separator: "/").first ?? "")
-            let title = repo.host == .github && owner == me(.github) ? "GitHub · yours" : "\(repo.host.name) · \(owner)"
-            if groups[title] == nil { order.append(title) }
-            groups[title, default: []].append(repo)
+            let key = "\(repo.host.rawValue)/\(owner)"
+            if groups[key] == nil { order.append(key) }
+            groups[key, default: []].append(repo)
         }
-        return order.map { ($0, groups[$0]!) }
+        return order.map { key in
+            let repos = groups[key]!
+            let owner = String(repos[0].path.split(separator: "/").first ?? "")
+            return RepoGroup(id: key, host: repos[0].host,
+                             owner: repos[0].host == .github && owner == me(.github) ? "Your repositories" : owner,
+                             repos: repos)
+        }
     }
+}
+
+struct RepoGroup: Identifiable {
+    let id: String
+    let host: Host
+    let owner: String
+    let repos: [Repo]
 }
 
 struct GroupedMRList: View {
@@ -1320,7 +1437,7 @@ struct MRInspector: View {
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .task(id: mr.id) { await store.loadDetail(mr) }
+        .task(id: mr) { await store.loadDetail(mr) }
     }
 
     private func facts(_ d: MRDetail) -> some View {
@@ -1521,9 +1638,25 @@ struct MergeButtons: View {
     @Binding var confirmProd: Bool
 
     private var prod: String? { store.prodBranches[mr.project]?.first }
+    private var activeRun: Run? {
+        store.runs.first { $0.isRunning && $0.project == mr.project && $0.iid == String(mr.iid) }
+    }
 
     var body: some View {
-        if mr.target == "dev" {
+        if let activeRun {
+            HStack(spacing: 10) {
+                LineDiagram(run: activeRun, color: Lines.color(mr.repo), showLabels: false)
+                    .frame(width: 110, height: 20)
+                Text(shippingLabel(activeRun)).font(.callout.weight(.medium)).foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Shipping \(mr.mark)\(mr.iid): \(shippingLabel(activeRun))")
+        } else if store.startingShips[mr.web_url] != nil {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Starting…").font(.callout).foregroundStyle(.secondary)
+            }
+        } else if mr.target == "dev" {
             Button("Merge to dev") { store.ship(mr.web_url) }
                 .disabled(!mr.canShip)
             if let prod {
@@ -1535,6 +1668,16 @@ struct MergeButtons: View {
             Button("Merge into \(mr.target)") { store.ship(mr.web_url) }
                 .buttonStyle(.borderedProminent)
                 .disabled(!mr.canShip)
+        }
+    }
+
+    private func shippingLabel(_ run: Run) -> String {
+        switch run.current {
+        case .mr, .dev: return "Merging…"
+        case .devCI: return "Checking dev…"
+        case .prd: return "Promoting…"
+        case .prdCI: return "Checking \(run.prodBranch)…"
+        case .live: return "Finishing…"
         }
     }
 }

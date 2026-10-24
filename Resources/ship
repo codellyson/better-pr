@@ -191,6 +191,7 @@ if [[ -z $num ]]; then
   [[ -n $num ]] || die "no open MR/PR for $branch"
 fi
 
+say "starting $site$proj $mark$num"
 info=""
 for attempt in 1 2 3 4 5 6; do
   info=$(${host}_info "$num" 2>/dev/null) && [[ -n $info ]] && break

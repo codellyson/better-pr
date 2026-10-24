@@ -31,6 +31,16 @@ final class RunLogTests: XCTestCase {
         XCTAssertEqual(run.split(.devCI), 748)
     }
 
+    func testStartingLineIdentifiesActiveRequestBeforeMetadataLoads() throws {
+        let url = try write("[18:28:41] starting github.com/acme/web #12\n")
+        try String(getpid()).write(to: url.appendingPathExtension("pid"), atomically: true, encoding: .utf8)
+        let run = try XCTUnwrap(RunLog.parse(url))
+        XCTAssertTrue(run.isRunning)
+        XCTAssertEqual(run.project, "github.com/acme/web")
+        XCTAssertEqual(run.iid, "12")
+        XCTAssertEqual(run.webURL?.absoluteString, "https://github.com/acme/web/pull/12")
+    }
+
     func testFailedRunStopsAtCurrentStation() throws {
         let run = try XCTUnwrap(RunLog.parse(write("""
         [18:28:41] shipping g/repo !1: t
@@ -114,5 +124,26 @@ final class RunLogTests: XCTestCase {
 
         let failedStart = try XCTUnwrap(RunLog.parse(write("error connecting to api.github.com\n")))
         XCTAssertEqual(failedStart.stopReason, "error connecting to api.github.com")
+    }
+
+    @MainActor func testLogCacheRefreshesChangedFilesAndRemovesDeletedFiles() throws {
+        let url = try write("""
+        [10:00:00] shipping g/repo !1: t
+        [10:01:00] merged into dev
+        [10:02:00] on dev
+        """)
+        let directory = url.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        XCTAssertEqual(RunLog.loadAll(in: directory).first?.outcome, .onDev)
+
+        try """
+        [10:00:00] shipping g/repo !1: t
+        [10:01:00] merged into dev
+        [10:02:00] FAILED: check failed
+        """.write(to: url, atomically: true, encoding: .utf8)
+        XCTAssertEqual(RunLog.loadAll(in: directory).first?.stopReason, "check failed")
+
+        try FileManager.default.removeItem(at: url)
+        XCTAssertTrue(RunLog.loadAll(in: directory).isEmpty)
     }
 }

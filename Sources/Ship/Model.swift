@@ -101,6 +101,7 @@ enum SHIPHome {
 
 enum RunLog {
     static let dir = SHIPHome.dir.appendingPathComponent("logs")
+    @MainActor private static var cache: [URL: (modified: Date, size: Int, run: Run)] = [:]
 
     private static let stamp: DateFormatter = {
         let f = DateFormatter()
@@ -108,9 +109,30 @@ enum RunLog {
         return f
     }()
 
-    static func loadAll() -> [Run] {
-        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-        return files.filter { $0.pathExtension == "log" }.compactMap(parse).sorted { $0.started > $1.started }
+    @MainActor static func loadAll(in directory: URL = dir) -> [Run] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory,
+                            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey])) ?? []
+        var next: [URL: (modified: Date, size: Int, run: Run)] = [:]
+        var runs: [Run] = []
+        for file in files where file.pathExtension == "log" {
+            let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            guard let modified = values?.contentModificationDate, let size = values?.fileSize else {
+                if let run = parse(file) { runs.append(run) }
+                continue
+            }
+            let run: Run?
+            if let old = cache[file], old.modified == modified, old.size == size, !old.run.isRunning {
+                run = old.run
+            } else {
+                run = parse(file)
+            }
+            if let run {
+                next[file] = (modified, size, run)
+                runs.append(run)
+            }
+        }
+        cache = next
+        return runs.sorted { $0.started > $1.started }
     }
 
     static func parse(_ url: URL) -> Run? {
@@ -132,7 +154,10 @@ enum RunLog {
             last = t
             let msg = String(line.dropFirst(11))
 
-            if let m = msg.firstMatch(of: #/shipping (\S+) [!#](\d+): (.*)/#) {
+            if let m = msg.firstMatch(of: #/^starting (\S+) [!#](\d+)$/#) {
+                run.project = String(m.1)
+                run.iid = String(m.2)
+            } else if let m = msg.firstMatch(of: #/shipping (\S+) [!#](\d+): (.*)/#) {
                 run.project = String(m.1)
                 run.iid = String(m.2)
                 run.title = String(m.3)
@@ -316,17 +341,24 @@ enum GitLab {
         return (try JSONSerialization.jsonObject(with: data) as? [String: Any])?["username"] as? String ?? "?"
     }
 
-    static func openMRs(groups: [String]) async throws -> [OpenMR] {
-        let since = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-45 * 86_400))
+    static func openMRs(groups: [String], fetch: (String, [String]) async throws -> Data = Shell.run) async throws -> [OpenMR] {
         var all: [OpenMR] = []
+        var seen = Set<String>()
         for group in groups {
-            let data = try await Shell.run("glab", ["api", "groups/\(group)/merge_requests?state=opened&target_branch=dev&per_page=100&updated_after=\(since)"])
-            all += try JSONDecoder().decode([MR].self, from: data).map { mr in
-                let (text, tone) = status(mr)
-                return OpenMR(id: "gl\(mr.id)", iid: mr.iid, title: mr.title, web_url: mr.web_url, author: mr.author.username,
-                              project: String(mr.references.full.split(separator: "!").first ?? ""), target: mr.target_branch, source: mr.source_branch,
-                              isGitHub: false, statusText: text, tone: tone,
-                              created: OpenMR.date(mr.created_at), updated: OpenMR.date(mr.updated_at))
+            let encodedGroup = group.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? group
+            var page = 1
+            while true {
+                let data = try await fetch("glab", ["api", "groups/\(encodedGroup)/merge_requests?state=opened&per_page=100&page=\(page)"])
+                let requests = try JSONDecoder().decode([MR].self, from: data)
+                for mr in requests where seen.insert("gl\(mr.id)").inserted {
+                    let (text, tone) = status(mr)
+                    all.append(OpenMR(id: "gl\(mr.id)", iid: mr.iid, title: mr.title, web_url: mr.web_url, author: mr.author.username,
+                                      project: String(mr.references.full.split(separator: "!").first ?? ""), target: mr.target_branch, source: mr.source_branch,
+                                      isGitHub: false, statusText: text, tone: tone,
+                                      created: OpenMR.date(mr.created_at), updated: OpenMR.date(mr.updated_at)))
+                }
+                guard requests.count == 100 else { break }
+                page += 1
             }
         }
         return all
@@ -354,7 +386,14 @@ enum GitHub {
     private struct Response: Decodable {
         let data: DataField
         struct DataField: Decodable { let search: Search }
-        struct Search: Decodable { let nodes: [PR] }
+        struct Search: Decodable {
+            let nodes: [PR]
+            let pageInfo: PageInfo
+        }
+        struct PageInfo: Decodable {
+            let hasNextPage: Bool
+            let endCursor: String?
+        }
     }
 
     private struct PR: Decodable {
@@ -383,22 +422,39 @@ enum GitHub {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    static func openPRs(owners: [String]) async throws -> [OpenMR] {
+    static func openPRs(owners: [String], fetch: (String, [String]) async throws -> Data = Shell.run) async throws -> [OpenMR] {
         guard !owners.isEmpty else { return [] }
-        let orgs = owners.map { "user:\($0)" }.joined(separator: " ")
-        let query = """
-        query { search(query: "is:pr is:open \(orgs)", type: ISSUE, first: 50) { nodes { ... on PullRequest {
-          number title url isDraft baseRefName headRefName mergeStateStatus createdAt updatedAt author { login } repository { nameWithOwner }
-          commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } } } }
-        """
-        let data = try await Shell.run("gh", ["api", "graphql", "-f", "query=\(query)"])
-        return try JSONDecoder().decode(Response.self, from: data).data.search.nodes.map { pr in
-            let (text, tone) = status(pr)
-            return OpenMR(id: "gh\(pr.repository.nameWithOwner)#\(pr.number)", iid: pr.number, title: pr.title, web_url: pr.url,
-                          author: pr.author?.login ?? "?", project: "github.com/\(pr.repository.nameWithOwner)", target: pr.baseRefName, source: pr.headRefName,
-                          isGitHub: true, statusText: text, tone: tone,
-                          created: OpenMR.date(pr.createdAt), updated: OpenMR.date(pr.updatedAt))
+        var all: [OpenMR] = []
+        var seen = Set<String>()
+        for owner in owners {
+            // shortcut: GitHub search caps each owner's results at 1,000; use repository connections if that becomes a real limit.
+            var cursor: String?
+            repeat {
+                let after = cursor.map { ", after: \"\($0)\"" } ?? ""
+                let query = """
+                query { search(query: "is:pr is:open user:\(owner)", type: ISSUE, first: 100\(after)) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes { ... on PullRequest {
+                    number title url isDraft baseRefName headRefName mergeStateStatus createdAt updatedAt author { login } repository { nameWithOwner }
+                    commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } } } }
+                """
+                let data = try await fetch("gh", ["api", "graphql", "-f", "query=\(query)"])
+                let search = try JSONDecoder().decode(Response.self, from: data).data.search
+                for pr in search.nodes {
+                    let id = "gh\(pr.repository.nameWithOwner)#\(pr.number)"
+                    guard seen.insert(id).inserted else { continue }
+                    let (text, tone) = status(pr)
+                    all.append(OpenMR(id: id, iid: pr.number, title: pr.title, web_url: pr.url,
+                                      author: pr.author?.login ?? "?", project: "github.com/\(pr.repository.nameWithOwner)", target: pr.baseRefName, source: pr.headRefName,
+                                      isGitHub: true, statusText: text, tone: tone,
+                                      created: OpenMR.date(pr.createdAt), updated: OpenMR.date(pr.updatedAt)))
+                }
+                guard search.pageInfo.hasNextPage else { break }
+                guard let next = search.pageInfo.endCursor, next != cursor else { throw Shell.Failure(message: "GitHub returned an incomplete pull request page") }
+                cursor = next
+            } while true
         }
+        return all
     }
 
     private static func status(_ pr: PR) -> (String, Tone) {
@@ -501,6 +557,7 @@ final class Store: ObservableObject {
     @Published var details: [String: MRDetail] = [:]
     @Published var prodBranches: [String: [String]] = [:]
     @Published var destChoice: [String: String] = [:]
+    @Published var startingShips: [String: Date] = [:]
     @Published var detailErrors: [String: String] = [:]
     @Published var gitlabGroups: [String] { didSet { UserDefaults.standard.set(gitlabGroups, forKey: "gitlabGroups") } }
     @Published var githubOwners: [String] { didSet { UserDefaults.standard.set(githubOwners, forKey: "githubOwners") } }
@@ -587,11 +644,15 @@ final class Store: ObservableObject {
 
     func loadDetail(_ mr: OpenMR) async {
         detailErrors[mr.id] = nil
+        details[mr.id] = nil
         for attempt in 1...3 {
             do {
-                details[mr.id] = try await mr.isGitHub ? GitHub.detail(mr) : GitLab.detail(mr)
+                let detail = try await mr.isGitHub ? GitHub.detail(mr) : GitLab.detail(mr)
+                guard !Task.isCancelled else { return }
+                details[mr.id] = detail
                 return
             } catch {
+                guard !Task.isCancelled else { return }
                 if attempt == 3 { detailErrors[mr.id] = error.localizedDescription }
                 else { try? await Task.sleep(for: .seconds(2)) }
             }
@@ -620,6 +681,10 @@ final class Store: ObservableObject {
     func reloadRuns() {
         let fresh = RunLog.loadAll()
         if fresh != runs { runs = fresh }
+        let pending = startingShips.filter { url, started in
+            !fresh.contains { $0.webURL?.absoluteString == url && $0.started >= started.addingTimeInterval(-2) }
+        }
+        if pending != startingShips { startingShips = pending }
     }
 
     func reloadMRs() async {
@@ -633,6 +698,7 @@ final class Store: ObservableObject {
                 found += try await host == .gitlab ? GitLab.openMRs(groups: gitlabGroups) : GitHub.openPRs(owners: watchedGitHubOwners)
             } catch {
                 errors.append("Couldn't load \(host.name): \(error.localizedDescription)")
+                found += mrs.filter { ($0.isGitHub ? Host.github : .gitlab) == host }
             }
         }
         let kept = mrs.filter { mr in offlineHosts.contains(mr.isGitHub ? .github : .gitlab) }
@@ -702,11 +768,18 @@ final class Store: ObservableObject {
     }
 
     func ship(_ url: String, to dest: String? = nil) {
-        run(["--bg", url] + (dest.map { [$0] } ?? []), notice: dest.map { "Shipping, then promoting dev to \($0)…" } ?? "Merging…")
+        let started = Date()
+        startingShips[url] = started
+        if !run(["--bg", url] + (dest.map { [$0] } ?? []), notice: nil) {
+            startingShips[url] = nil
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+            if self.startingShips[url] == started { self.startingShips[url] = nil }
+        }
     }
 
     func promote(_ project: String, to dest: String) {
-        run(["--bg", "promote", project, dest], notice: "Promoting dev to \(dest)…")
+        _ = run(["--bg", "promote", project, dest], notice: "Promoting dev to \(dest)…")
     }
 
     func destinations(for project: String) async -> [String] {
@@ -736,18 +809,24 @@ final class Store: ObservableObject {
         return found
     }
 
-    private func run(_ args: [String], notice text: String) {
+    private func run(_ args: [String], notice text: String?) -> Bool {
         let p = Process()
         p.executableURL = Store.engine
         p.arguments = args
         do {
             try p.run()
             p.waitUntilExit()
-            notice = text
+            guard p.terminationStatus == 0 else {
+                notice = "Couldn't start ship (exit \(p.terminationStatus))."
+                return false
+            }
+            if let text { notice = text }
         } catch {
             notice = "Couldn't start ship: \(error.localizedDescription)"
+            return false
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.reloadRuns() }
+        return true
     }
 
     func shipFromClipboard() {

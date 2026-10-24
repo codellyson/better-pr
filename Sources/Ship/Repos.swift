@@ -42,7 +42,8 @@ extension GitLab {
         let since = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-90 * 86_400))
         var all: [Repo] = []
         for group in groups {
-            let data = try await Shell.run("glab", ["api", "groups/\(group)/projects?include_subgroups=true&archived=false&simple=true&order_by=last_activity_at&per_page=100&last_activity_after=\(since)"])
+            let encodedGroup = group.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? group
+            let data = try await Shell.run("glab", ["api", "groups/\(encodedGroup)/projects?include_subgroups=true&archived=false&simple=true&order_by=last_activity_at&per_page=100&last_activity_after=\(since)"])
             for p in (try json(data) as? [[String: Any]]) ?? [] {
                 guard let path = p["path_with_namespace"] as? String else { continue }
                 all.append(Repo(project: path, name: path.components(separatedBy: "/").last ?? path, host: .gitlab, webURL: p["web_url"] as? String ?? "",
