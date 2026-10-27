@@ -14,7 +14,7 @@ test('OAuth secret upload sends only the selected pair to the configured Cloudfl
     mkdirSync(dirname(script), { recursive: true });
     mkdirSync(dirname(cf), { recursive: true });
     copyFileSync(fileURLToPath(new URL('../scripts/upload-oauth-secrets.mjs', import.meta.url)), script);
-    writeFileSync(join(root, '.env'), 'GITLAB_CLIENT_ID=gl-id\nGITLAB_CLIENT_SECRET=gl-secret\nGITHUB_CLIENT_ID=gh-id\nGITHUB_CLIENT_SECRET=gh-secret\nTOKEN_ENCRYPTION_KEY=local-key\n');
+    writeFileSync(join(root, '.env'), 'GITLAB_CLIENT_ID=gl-id\nGITLAB_CLIENT_SECRET=gl-secret\nGITHUB_CLIENT_ID=gh-id\nGITHUB_CLIENT_SECRET=gh-secret\nTOKEN_ENCRYPTION_KEY=local-key\nFIRST_MEMBER_EMAIL=first@example.com\n');
     writeFileSync(cf, `#!/usr/bin/env node
 const fs = require('node:fs');
 const bodyFile = process.argv.at(-1);
@@ -41,6 +41,10 @@ fs.writeFileSync(process.env.CAPTURE, JSON.stringify({
       assert.deepEqual(sent.leaked, []);
       assert.equal(sent.account, '00000000000000000000000000000000');
     }
+    const capture = join(root, 'first-member.json');
+    const result = spawnSync(process.execPath, [script, 'first-member'], { env: { ...process.env, CAPTURE: capture }, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(readFileSync(capture, 'utf8')).body, { secrets: { FIRST_MEMBER_EMAIL: { type: 'secret_text', text: 'first@example.com' } } });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
