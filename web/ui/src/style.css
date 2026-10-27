@@ -24,7 +24,8 @@ button:disabled { cursor: not-allowed; }
 ::selection { background: #72523d; color: #fff; }
 code, pre { font-family: "SF Mono", ui-monospace, Menlo, monospace; font-size: .9em; }
 .loading-screen { min-height: 100vh; display: flex; gap: 12px; align-items: center; justify-content: center; color: var(--ui-text-muted); }
-.brand-mark { width: 18px; height: 18px; display: inline-block; flex: none; border: 3px solid var(--ui-primary); border-right-color: transparent; border-radius: 50%; transform: rotate(-30deg); }
+.brand-mark { height: 30px; width: auto; display: block; flex: none; }
+.auth-mark { display: block; height: 112px; width: auto; margin-bottom: 30px; }
 .brand { display: flex; align-items: center; gap: 12px; letter-spacing: -.025em; font-size: 18px; color: var(--ui-text); }
 .brand strong { font-weight: 690; }
 .app-shell { min-height: 100vh; display: grid; grid-template-columns: 236px minmax(0, 1fr); }
@@ -80,13 +81,13 @@ h1, h2, h3, p { margin: 0; }
 
 /* Top navigation: the sidebar runs as a sticky bar across the top, with heavy tabs and a filled page header. */
 .app-shell { display: block; }
-.app-shell .sidebar { position: sticky; top: 0; z-index: 5; height: auto; flex-direction: row; align-items: center; gap: 36px; padding: 0 clamp(20px, 4vw, 56px); border-right: 0; border-bottom: 1px solid var(--ui-border); background: var(--ui-bg); }
-.app-shell .brand { padding: 0; font-size: 20px; }
-.app-shell .brand strong { font-weight: 760; }
-.app-shell .sidebar nav { display: flex; gap: 4px; align-self: stretch; overflow-x: auto; scrollbar-width: none; }
-.app-shell .nav-button { width: auto !important; min-height: 64px; padding: 0 14px !important; border-radius: 0 !important; background: transparent !important; color: var(--ui-text-muted) !important; font-size: 15px; font-weight: 620; white-space: nowrap; box-shadow: inset 0 -3px 0 transparent; }
+.app-shell .sidebar { position: sticky; top: 0; z-index: 5; height: auto; flex-direction: row; align-items: center; gap: 64px; padding: 0 clamp(20px, 4vw, 56px); border-right: 0; border-bottom: 1px solid var(--ui-border); background: var(--ui-bg); }
+.app-shell .brand { padding: 0; font-size: 18px; gap: 10px; }
+.app-shell .brand strong { font-weight: 700; }
+.app-shell .sidebar nav { display: flex; gap: 28px; align-self: stretch; overflow-x: auto; scrollbar-width: none; }
+.app-shell .nav-button { width: auto !important; min-height: 56px; padding: 0 4px !important; border-radius: 0 !important; background: transparent !important; color: var(--ui-text-muted) !important; font-size: 14px; font-weight: 500; white-space: nowrap; box-shadow: inset 0 -3px 0 transparent; }
 .app-shell .nav-button:hover { color: var(--ui-text) !important; }
-.app-shell .nav-button[aria-current="page"] { color: var(--ui-text) !important; box-shadow: inset 0 -3px 0 var(--ui-primary); }
+.app-shell .nav-button[aria-current="page"] { color: var(--ui-text) !important; font-weight: 600; box-shadow: inset 0 -2px 0 var(--ui-primary); }
 .app-shell .sidebar-member { margin: 0 0 0 auto; border-top: 0; padding: 0; text-align: right; }
 .app-shell .main-content { width: min(100%, 1320px); padding-top: 0; }
 .app-shell .page-header { margin: 0 calc(-1 * clamp(24px, 4vw, 70px)); padding: 40px clamp(24px, 4vw, 70px); background: var(--ui-bg-muted); border-bottom: 0; border-radius: 0 0 14px 14px; }
@@ -97,6 +98,6 @@ h1, h2, h3, p { margin: 0; }
 @media (max-width: 680px) {
   .app-shell .sidebar { flex-wrap: wrap; gap: 6px 20px; padding-top: 12px; }
   .app-shell .sidebar-member { display: none; }
-  .app-shell .sidebar nav { width: 100%; overflow: visible; }
+  .app-shell .sidebar nav { width: 100%; overflow: visible; gap: 4px; }
   .app-shell .nav-button { flex: 1 1 0; min-height: 48px; padding: 8px 10px !important; font-size: 14px; line-height: 1.2; white-space: normal; text-align: center; justify-content: center !important; }
 }
