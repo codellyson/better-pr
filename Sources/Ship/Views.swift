@@ -6,12 +6,19 @@ enum Place: Hashable {
     case all, repo(String), history, stopped, accounts
 }
 
+private struct RequestDraft: Identifiable {
+    let id = UUID()
+    let repo: Repo?
+    let branch: Branch?
+}
+
 struct MainView: View {
     @ObservedObject private var store = Store.shared
     @State private var place: Place? = .all
     @State private var selected: Run.ID?
     @State private var selectedMR: OpenMR.ID?
     @State private var showShipSheet = false
+    @State private var requestDraft: RequestDraft?
     @State private var search = ""
     @State private var columns: NavigationSplitViewVisibility = .detailOnly
     @State private var groupExpansion: [String: Bool] = [:]
@@ -72,9 +79,11 @@ struct MainView: View {
                 } else if place == .stopped {
                     HistoryView(selected: $selected, stoppedOnly: true)
                 } else if case .repo(let project) = place, let repo = store.repos.first(where: { $0.project == project }) {
-                    RepoView(repo: repo, search: search, selected: $selected, selectedMR: $selectedMR)
+                    RepoView(repo: repo, search: search, selected: $selected, selectedMR: $selectedMR,
+                             onNewRequest: { branch in requestDraft = RequestDraft(repo: repo, branch: branch) })
                 } else {
-                    LinesView(search: $search, selected: $selected, selectedMR: $selectedMR, showShipSheet: $showShipSheet)
+                    LinesView(search: $search, selected: $selected, selectedMR: $selectedMR,
+                              onNewRequest: { requestDraft = RequestDraft(repo: nil, branch: nil) })
                 }
             }
             .toolbar {
@@ -83,6 +92,15 @@ struct MainView: View {
                         Label("Accounts", systemImage: store.signedOutHosts.isEmpty && store.offlineHosts.isEmpty ? "person.crop.circle" : "person.crop.circle.badge.exclamationmark")
                     }
                     .help("Accounts: sign in, reconnect, switch account")
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button { Task { await store.refreshAll() } } label: {
+                        Label(store.loadingMRs ? "Refreshing…" : "Refresh", systemImage: "arrow.clockwise")
+                    }
+                    .labelStyle(.titleAndIcon)
+                    .keyboardShortcut("r", modifiers: .command)
+                    .disabled(store.loadingMRs)
+                    .help(refreshHelp)
                 }
             }
         }
@@ -124,7 +142,6 @@ struct MainView: View {
         .navigationTitle(title)
         .background {
             Group {
-                Button("") { Task { await store.refreshAll() } }.keyboardShortcut("r")
                 Button("") { store.shipFromClipboard() }.keyboardShortcut("v", modifiers: [.command, .shift])
                 Button("") { showShipSheet = true }.keyboardShortcut("n")
             }
@@ -145,6 +162,9 @@ struct MainView: View {
         }
         .animation(.easeOut(duration: 0.2), value: store.notice)
         .sheet(isPresented: $showShipSheet) { ShipSheet() }
+        .sheet(item: $requestDraft) { draft in
+            CreateRequestSheet(initialRepo: draft.repo, initialBranch: draft.branch)
+        }
         .onAppear {
             // `open Ship.app --args -startPlace accounts|repo:<project>` lands on that page.
             switch UserDefaults.standard.string(forKey: "startPlace") {
@@ -284,7 +304,7 @@ struct LinesView: View {
     @FocusState private var searching: Bool
     @Binding var selected: Run.ID?
     @Binding var selectedMR: OpenMR.ID?
-    @Binding var showShipSheet: Bool
+    let onNewRequest: () -> Void
     @AppStorage("showTeam") private var showTeam = false
 
     private var all: [OpenMR] { store.filtered(store.mrs, search: search, mineOnly: false) }
@@ -316,14 +336,10 @@ struct LinesView: View {
                     .background(Button("") { searching = true }.keyboardShortcut("f").hidden())
                     .frame(maxWidth: .infinity)
                     HStack(spacing: 10) {
-                        Button { Task { await store.refreshAll() } } label: { Image(systemName: "arrow.clockwise") }
-                            .help("Refresh (⌘R)")
-                            .disabled(store.loadingMRs)
                         Button { store.shipFromClipboard() } label: { Label("Ship from Clipboard", systemImage: "doc.on.clipboard") }
                             .help("Ship the MR or PR link on your clipboard (⇧⌘V)")
-                        Button("Ship MR…") { showShipSheet = true }
-                            .buttonStyle(.borderedProminent)
-                            .help("Ship any GitLab MR or GitHub PR by link (⌘N)")
+                        Button("New MR or PR…", action: onNewRequest)
+                            .help("Create a merge request or pull request from a branch")
                     }
                 }
                 .controlSize(.large)
@@ -511,6 +527,7 @@ struct RepoView: View {
     let search: String
     @Binding var selected: Run.ID?
     @Binding var selectedMR: OpenMR.ID?
+    let onNewRequest: (Branch?) -> Void
     @State private var loadingBranches = false
 
     private var runs: [Run] { store.liveRuns.filter { $0.project == repo.project } }
@@ -534,6 +551,8 @@ struct RepoView: View {
                     }
                     HStack {
                         Spacer(minLength: 0)
+                        Button(repo.host == .github ? "New PR…" : "New MR…") { onNewRequest(nil) }
+                            .buttonStyle(.borderedProminent)
                         PromoteButton(repo: repo)
                         Button(repo.host == .github ? "Open in GitHub" : "Open in GitLab") { open(repo.webURL) }
                     }
@@ -569,7 +588,7 @@ struct RepoView: View {
                     if branches.isEmpty && !loadingBranches {
                         Text("Nothing waiting. Every recent branch has a merge request.").foregroundStyle(.secondary)
                     }
-                    ForEach(branches) { b in BranchCard(repo: repo, branch: b) }
+                    ForEach(branches) { b in BranchCard(repo: repo, branch: b, onNewRequest: { onNewRequest(b) }) }
                 }
             }
             .padding(24)
@@ -587,9 +606,9 @@ struct RepoView: View {
 }
 
 struct BranchCard: View {
-    @ObservedObject private var store = Store.shared
     let repo: Repo
     let branch: Branch
+    let onNewRequest: () -> Void
 
     var body: some View {
         HStack(spacing: 16) {
@@ -600,8 +619,8 @@ struct BranchCard: View {
                     .font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 12)
-            Button("Open MR") { Task { await store.openRequest(repo, branch, thenShip: false) } }
-                .help("Open a merge request into dev (or \(repo.defaultBranch) when there's no dev), titled with the last commit")
+            Button(repo.host == .github ? "New PR…" : "New MR…", action: onNewRequest)
+                .help("Review the branch, target, and title before creating the request")
         }
         .padding(14)
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
@@ -992,6 +1011,8 @@ struct MenuBarView: View {
             Divider()
             VStack(alignment: .leading, spacing: 2) {
                 MenuRow(title: "Ship from Clipboard", shortcut: "⇧⌘V") { store.shipFromClipboard() }
+                MenuRow(title: "Refresh", shortcut: "⌘R") { Task { await store.refreshAll() } }
+                    .disabled(store.loadingMRs)
                 MenuRow(title: "Open Weaver") {
                     openWindow(id: "main")
                     NSApp.activate(ignoringOtherApps: true)
@@ -1034,6 +1055,232 @@ struct MenuRow: View {
 
 func open(_ url: String) {
     if let u = URL(string: url) { NSWorkspace.shared.open(u) }
+}
+
+struct CreateRequestSheet: View {
+    private struct ComparisonKey: Hashable {
+        let project: String
+        let source: String
+        let target: String
+    }
+
+    @ObservedObject private var store = Store.shared
+    @Environment(\.dismiss) private var dismiss
+    let initialRepo: Repo?
+    @State private var selectedProject: String
+    @State private var source: String
+    @State private var target = ""
+    @State private var title: String
+    @State private var targetEdited = false
+    @State private var isCreating = false
+    @State private var error: String?
+    @State private var createdURL: String?
+    @State private var preview: RequestDiff?
+    @State private var previewError: String?
+    @State private var previewKey: ComparisonKey?
+    @State private var loadingKey: ComparisonKey?
+
+    init(initialRepo: Repo?, initialBranch: Branch?) {
+        self.initialRepo = initialRepo
+        _selectedProject = State(initialValue: initialRepo?.project ?? Store.shared.repos.first?.project ?? "")
+        _source = State(initialValue: initialBranch?.name ?? "")
+        _title = State(initialValue: initialBranch?.title ?? "")
+    }
+
+    private var repo: Repo? {
+        store.repos.first { $0.project == selectedProject }
+            ?? (initialRepo?.project == selectedProject ? initialRepo : nil)
+    }
+    private var requestName: String { repo?.host == .github ? "pull request" : "merge request" }
+    private var requestMark: String { repo?.host == .github ? "PR" : "MR" }
+    private var sourceName: String { source.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var targetName: String { target.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var requestTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var comparisonKey: ComparisonKey? {
+        guard let repo, !sourceName.isEmpty, !targetName.isEmpty, sourceName != targetName else { return nil }
+        return ComparisonKey(project: repo.project, source: sourceName, target: targetName)
+    }
+    private var canCreate: Bool {
+        repo != nil && !sourceName.isEmpty && !targetName.isEmpty && sourceName != targetName
+            && !requestTitle.isEmpty && !isCreating && loadingKey == nil
+            && !(previewKey == comparisonKey && preview?.files.isEmpty == true && preview?.incomplete == false)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(createdURL == nil ? "New \(requestName)" : "\(requestMark) created")
+                .font(.title2.weight(.semibold))
+                .padding(.horizontal, 24).padding(.top, 22)
+            if let createdURL {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("\(requestTitle) is open. You can review it in \(repo?.host.name ?? "your browser") before shipping.")
+                        .foregroundStyle(.secondary)
+                    Button("Open in \(repo?.host.name ?? "browser")") { open(createdURL) }
+                    Text(createdURL).font(.callout).textSelection(.enabled).foregroundStyle(.secondary)
+                }
+                .padding(24)
+            } else {
+                Form {
+                    if store.repos.isEmpty && initialRepo == nil {
+                        Text("No watched repositories yet. Add a group or organisation in Accounts, then refresh.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Picker("Repository", selection: $selectedProject) {
+                            ForEach(store.repos) { candidate in
+                                Text("\(candidate.host.name) · \(candidate.path)").tag(candidate.project)
+                            }
+                        }
+                        if let repo {
+                            TextField("Source branch", text: $source, prompt: Text("Branch with your changes"))
+                            if let branches = store.branches[repo.project], !branches.isEmpty {
+                                Menu("Choose a recent branch") {
+                                    ForEach(branches) { branch in
+                                        Button(branch.name) {
+                                            let previousTitle = branches.first { $0.name == source }?.title
+                                            if title.isEmpty || title == previousTitle { title = branch.title }
+                                            source = branch.name
+                                        }
+                                    }
+                                }
+                            }
+                            TextField("Target branch", text: Binding(
+                                get: { target },
+                                set: { target = $0; targetEdited = true }
+                            ), prompt: Text(repo.defaultBranch))
+                            TextField("Title", text: $title, prompt: Text("Summarise the change"))
+                            Text("Creates the \(requestName) for review. Nothing merges or ships yet.")
+                                .font(.callout).foregroundStyle(.secondary)
+                            if !sourceName.isEmpty && sourceName == targetName {
+                                Text("Choose different source and target branches.").foregroundStyle(.red)
+                            }
+                            Button(preview == nil ? "Preview changes" : "Refresh preview") {
+                                Task { await loadPreview() }
+                            }
+                            .disabled(comparisonKey == nil || loadingKey != nil)
+                            if loadingKey != nil { ProgressView("Loading changes…") }
+                            if let previewError {
+                                Text("Couldn't preview changes: \(previewError)")
+                                    .foregroundStyle(.red).textSelection(.enabled)
+                            }
+                            if let preview, previewKey == comparisonKey {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text("\(preview.files.count) files · +\(preview.additions) −\(preview.deletions) · \(preview.aheadCommits) commits")
+                                        .font(.headline).monospacedDigit()
+                                    if preview.files.isEmpty && !preview.incomplete {
+                                        Text("There are no file changes between these branches.")
+                                            .foregroundStyle(.orange)
+                                    }
+                                    if preview.incomplete {
+                                        Text("This comparison may omit changes. Review the full diff in \(repo.host.name).")
+                                            .foregroundStyle(.orange)
+                                    }
+                                    if let url = preview.webURL, url.hasPrefix("https://") {
+                                        Button("Open full comparison in \(repo.host.name)") { open(url) }
+                                    }
+                                    ForEach(preview.files) { file in
+                                        DisclosureGroup {
+                                            if let patch = file.patch {
+                                                ScrollView(.horizontal) {
+                                                    Text(patch)
+                                                        .font(.system(size: 11, design: .monospaced))
+                                                        .textSelection(.enabled)
+                                                        .fixedSize(horizontal: true, vertical: false)
+                                                        .padding(8)
+                                                }
+                                                .frame(maxHeight: 260)
+                                                if file.patchIsTruncated {
+                                                    Text("Patch shortened here. Open the full comparison to review the rest.")
+                                                        .font(.callout).foregroundStyle(.orange)
+                                                }
+                                            } else {
+                                                Text("Patch unavailable for this file. Review it in \(repo.host.name).")
+                                                    .font(.callout).foregroundStyle(.secondary)
+                                            }
+                                        } label: {
+                                            HStack {
+                                                Text(file.path).lineLimit(1).truncationMode(.middle)
+                                                Spacer(minLength: 8)
+                                                Text(file.change).foregroundStyle(.secondary)
+                                                Text("+\(file.additions) −\(file.deletions)").monospacedDigit()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let error {
+                        Text(error).foregroundStyle(.red).textSelection(.enabled)
+                    }
+                    if isCreating { ProgressView("Creating \(requestMark)…") }
+                }
+                .formStyle(.grouped)
+            }
+        }
+        .frame(width: 620)
+        .frame(maxHeight: 700)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(createdURL == nil ? "Cancel" : "Done") { dismiss() }
+                    .disabled(isCreating)
+            }
+            if createdURL == nil {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Create \(requestMark)") { Task { await create() } }
+                        .disabled(!canCreate)
+                }
+            }
+        }
+        .interactiveDismissDisabled(isCreating)
+        .task(id: selectedProject) {
+            guard let repo else { return }
+            targetEdited = false
+            target = repo.defaultBranch
+            let suggested = await store.preferredRequestTarget(for: repo)
+            if selectedProject == repo.project && !targetEdited { target = suggested }
+        }
+        .onChange(of: selectedProject) { old, new in
+            if !old.isEmpty && old != new {
+                source = ""
+                title = ""
+                error = nil
+            }
+        }
+        .onChange(of: comparisonKey) { _, _ in
+            preview = nil
+            previewKey = nil
+            previewError = nil
+            loadingKey = nil
+        }
+    }
+
+    private func loadPreview() async {
+        guard let repo, let key = comparisonKey, loadingKey == nil else { return }
+        loadingKey = key
+        previewError = nil
+        do {
+            let result = try await store.previewRequest(repo, source: key.source, target: key.target)
+            guard loadingKey == key && comparisonKey == key else { return }
+            preview = result
+            previewKey = key
+        } catch {
+            guard loadingKey == key && comparisonKey == key else { return }
+            previewError = error.localizedDescription
+        }
+        loadingKey = nil
+    }
+
+    private func create() async {
+        guard canCreate, let repo else { return }
+        isCreating = true
+        error = nil
+        do {
+            createdURL = try await store.createRequest(repo, source: sourceName, target: targetName, title: requestTitle)
+        } catch {
+            self.error = error.localizedDescription
+        }
+        isCreating = false
+    }
 }
 
 struct ShipSheet: View {
