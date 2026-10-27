@@ -13,10 +13,14 @@ SHIP_HOME=~/.ship
 if [[ ${1:-} == --bg ]]; then
   shift
   mkdir -p "$SHIP_HOME/logs"
-  log="$SHIP_HOME/logs/$(date +%Y%m%d-%H%M%S).log"
-  nohup "$0" "$@" >"$log" 2>&1 &
-  echo $! >"$log.pid"
+  log="$SHIP_HOME/logs/$(date +%Y%m%d-%H%M%S)-$$.log"
+  SHIP_RUN_LOG="$log" nohup "$0" "$@" >"$log" 2>&1 &
   exit 0
+fi
+
+if [[ -n ${SHIP_RUN_LOG:-} ]]; then
+  echo $$ >"$SHIP_RUN_LOG.pid"
+  trap 'rm -f "$SHIP_RUN_LOG.pid"' EXIT
 fi
 
 say() { echo "[$(date +%H:%M:%S)] $*" >&2; }
@@ -58,9 +62,12 @@ gl_riders() {
     jq -r --arg t "$3" '[.commits[] | select(.parent_ids | length == 1) | select(.title != $t)] | .[] | "  \(.author_name): \(.title)"'
 }
 gl_status() {
-  case $(glab api "projects/$P/pipelines?ref=$1&sha=$2" | jq -r '.[0].status // "none"') in
-    success | skipped | manual) echo success ;;
+  local state
+  state=$(glab api "projects/$P/pipelines?ref=$1&sha=$2" | jq -r '.[0].status // "none"')
+  case $state in
+    success) echo success ;;
     failed | canceled) echo failed ;;
+    skipped | manual) echo "$state" ;;
     none) echo none ;;
     *) echo running ;;
   esac
@@ -74,13 +81,16 @@ gl_merge() {
     state=$(jq -r .state <<<"$mr")
     [[ $state == merged ]] && { jq -r '.merge_commit_sha // .squash_commit_sha // .sha' <<<"$mr"; return; }
     [[ $state == opened ]] || die "!$iid is $state"
-    [[ $(jq -r .draft <<<"$mr") == true ]] && glab mr update "$iid" --ready -R "$proj" >/dev/null
+    [[ $(jq -r .draft <<<"$mr") == true ]] && die "!$iid is a draft. Mark it ready before shipping"
     status=$(jq -r .detailed_merge_status <<<"$mr")
     pipe=$(jq -r '.head_pipeline.status // "none"' <<<"$mr")
     [[ "$status/$pipe" != "$last" ]] && say "!$iid $(jq -r '.source_branch+" -> "+.target_branch' <<<"$mr"): merge=$status pipeline=$pipe"
     last="$status/$pipe"
-    case $pipe in failed | canceled) die "!$iid pipeline $pipe" ;; esac
-    if [[ $pipe =~ ^(success|skipped|manual|none)$ && $status == mergeable ]]; then
+    case $pipe in
+      failed | canceled | skipped) die "!$iid pipeline $pipe" ;;
+      manual) die "!$iid pipeline needs manual action" ;;
+    esac
+    if [[ $pipe =~ ^(success|none)$ && $status == mergeable ]]; then
       glab api -X PUT "projects/$P/merge_requests/$iid/merge" ${keep:+-F should_remove_source_branch=false} >/dev/null || true
     elif [[ ! $status =~ ^(mergeable|checking|unchecked|preparing|ci_still_running|ci_must_pass|approvals_syncing|draft_status)$ ]]; then
       die "!$iid cannot merge: $status"
@@ -117,7 +127,7 @@ gh_merge() {
     state=$(jq -r .state <<<"$pr")
     [[ $state == MERGED ]] && { jq -r .mergeCommit.oid <<<"$pr"; return; }
     [[ $state == OPEN ]] || die "#$n is $state"
-    [[ $(jq -r .isDraft <<<"$pr") == true ]] && gh pr ready "$n" -R "$proj" >/dev/null
+    [[ $(jq -r .isDraft <<<"$pr") == true ]] && die "#$n is a draft. Mark it ready before shipping"
     mstate=$(jq -r .mergeStateStatus <<<"$pr")
     checks=$(jq -r "[.statusCheckRollup[]? | .conclusion // .state // \"\"] | $gh_fold" <<<"$pr")
     [[ "$mstate/$checks" != "$last" ]] && say "#$n $(jq -r '.headRefName+" -> "+.baseRefName' <<<"$pr"): merge=$mstate checks=$checks"
@@ -149,6 +159,8 @@ wait_branch() {
     case $st in
       success) return ;;
       failed) die "$ref pipeline failed ($proj)" ;;
+      skipped) die "$ref pipeline was skipped ($proj)" ;;
+      manual) die "$ref pipeline needs manual action ($proj)" ;;
       none) (( ++tries > 9 )) && { say "$ref has no pipeline, moving on"; return; } ;;
     esac
     sleep 20

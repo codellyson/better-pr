@@ -1,0 +1,23 @@
+{
+  "name": "weaver-web",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "build:ui": "npm --prefix ui run build",
+    "build": "npm run build:ui && node cloudflare/generate-assets.mjs && cf build",
+    "deploy": "npm run build:ui && node cloudflare/generate-assets.mjs && cf deploy",
+    "dev:ui": "npm --prefix ui run dev",
+    "secrets:gitlab": "node scripts/upload-oauth-secrets.mjs gitlab",
+    "secrets:github": "node scripts/upload-oauth-secrets.mjs github",
+    "dev": "node --watch src/server.js",
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "cf": "^1.0.0-beta.23",
+    "wrangler": "^4.153.0"
+  }
+}
