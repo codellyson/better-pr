@@ -12,6 +12,7 @@
     "dev:ui": "npm --prefix ui run dev",
     "secrets:gitlab": "node scripts/upload-oauth-secrets.mjs gitlab",
     "secrets:github": "node scripts/upload-oauth-secrets.mjs github",
+    "secrets:first-member": "node scripts/upload-oauth-secrets.mjs first-member",
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
     "test": "node --test test/*.test.js"
