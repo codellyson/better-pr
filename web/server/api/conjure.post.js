@@ -1,12 +1,12 @@
 import { TRADITIONS, makeConjurer } from '../utils/conjurer.js';
 import { LimitError, claimConjure, saveTale } from '../utils/tales.js';
 import { useDb } from '../utils/db.js';
-import { requireUser } from '../utils/session.js';
+import { requireOwner } from '../utils/session.js';
 
 let conjure, conjureKey;
 
 export default defineEventHandler(async (event) => {
-  const user = await requireUser(event);
+  const user = await requireOwner(event);
   const { anthropicApiKey } = useRuntimeConfig(event);
   if (!anthropicApiKey) throw createError({ statusCode: 503, statusMessage: 'The conjurer is not set up yet.' });
   if (conjureKey !== anthropicApiKey) { conjure = makeConjurer(anthropicApiKey); conjureKey = anthropicApiKey; }

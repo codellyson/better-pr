@@ -24,7 +24,7 @@ onMounted(() => {
 <template>
   <main class="page signin">
     <h1 class="display">Sit by the fire</h1>
-    <p class="lede">{{ sent ? `If ${email} is right, a sign-in link and a six-digit code are on their way. They expire in 15 minutes.` : 'Sign in with your email to conjure tales and keep the ones you make. Reading is open to everyone.' }}</p>
+    <p class="lede">{{ sent ? `If ${email} is right, a sign-in link and a six-digit code are on their way. They expire in 15 minutes.` : 'Sign in with your email to bookmark tales and come back to them. Reading is open to everyone.' }}</p>
     <form v-if="!sent" class="conjure-form" @submit.prevent="requestCode"><label for="email">Email</label><UInput id="email" v-model="email" type="email" autocomplete="email" placeholder="you@example.com" size="lg" class="w-full" required /><div class="button-row"><UButton type="submit" color="primary" size="lg" :loading="busy">Email me a sign-in link</UButton></div></form>
     <form v-else class="conjure-form" @submit.prevent="finish({ email, code })"><label for="code">Six-digit code</label><UInput id="code" v-model="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" size="lg" class="w-full" required /><div class="button-row"><UButton type="submit" color="primary" size="lg" :loading="busy">Sign in</UButton><UButton variant="ghost" color="neutral" size="lg" :disabled="busy" @click="sent = false">Use a different email</UButton></div><p class="helper">Opened the email on this device? The link signs you in directly.</p></form>
     <UAlert v-if="notice" color="error" title="Sign-in needs attention" :description="notice" class="top-gap" />

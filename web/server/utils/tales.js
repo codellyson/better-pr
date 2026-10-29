@@ -14,6 +14,7 @@ const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL)',
   `CREATE TABLE IF NOT EXISTS login_codes (id TEXT PRIMARY KEY, email TEXT NOT NULL, code_hash TEXT NOT NULL, link_hash TEXT NOT NULL UNIQUE,
     attempts INTEGER NOT NULL DEFAULT 0, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL)`,
+  'CREATE TABLE IF NOT EXISTS bookmarks (user_id TEXT NOT NULL, tale_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(user_id, tale_id))',
 ];
 // Columns added after a table first shipped; each fails harmlessly once it exists.
 const ADDED_COLUMNS = ['ALTER TABLE tales ADD COLUMN user_id TEXT'];
@@ -57,11 +58,29 @@ export async function getTale(db, id) {
   return fromRow(await db.prepare('SELECT id,title,tradition,opening,paragraphs,moral,"cast",created_at FROM tales WHERE id=?').bind(id).first());
 }
 
-// `author` limits the list to one user's tales; the author is never exposed in public results.
-export async function listTales(db, { limit = 30, before = Number.MAX_SAFE_INTEGER, author = null } = {}) {
+export async function listTales(db, { limit = 30, before = Number.MAX_SAFE_INTEGER } = {}) {
   await prepareSchema(db);
-  const { results } = await db.prepare(`SELECT id,title,tradition,"cast",moral,created_at FROM tales WHERE created_at<?${author ? ' AND user_id=?' : ''} ORDER BY created_at DESC LIMIT ?`)
-    .bind(...(author ? [before, author, limit] : [before, limit])).all();
+  const { results } = await db.prepare('SELECT id,title,tradition,"cast",moral,created_at FROM tales WHERE created_at<? ORDER BY created_at DESC LIMIT ?')
+    .bind(before, limit).all();
+  return results.map(row => ({ ...row, cast: JSON.parse(row.cast) }));
+}
+
+export async function setBookmark(db, userId, taleId, on, now = Date.now()) {
+  await prepareSchema(db);
+  if (!on) return db.prepare('DELETE FROM bookmarks WHERE user_id=? AND tale_id=?').bind(userId, taleId).run();
+  if (!(await db.prepare('SELECT 1 AS ok FROM tales WHERE id=?').bind(taleId).first())) return null;
+  return db.prepare('INSERT OR IGNORE INTO bookmarks(user_id,tale_id,created_at) VALUES(?,?,?)').bind(userId, taleId, now).run();
+}
+
+export async function isBookmarked(db, userId, taleId) {
+  await prepareSchema(db);
+  return !!(await db.prepare('SELECT 1 AS ok FROM bookmarks WHERE user_id=? AND tale_id=?').bind(userId, taleId).first());
+}
+
+export async function listBookmarks(db, userId) {
+  await prepareSchema(db);
+  const { results } = await db.prepare('SELECT t.id,t.title,t.tradition,t."cast",t.moral,t.created_at FROM bookmarks b JOIN tales t ON t.id=b.tale_id WHERE b.user_id=? ORDER BY b.created_at DESC LIMIT 200')
+    .bind(userId).all();
   return results.map(row => ({ ...row, cast: JSON.parse(row.cast) }));
 }
 
