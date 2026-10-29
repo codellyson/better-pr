@@ -1,0 +1,10 @@
+// Merged by Nitro into .output/server/wrangler.json at build time (cloudflare.deployConfig).
+{
+  "name": "weaver-web",
+  "compatibility_date": "2026-10-26",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "routes": [{ "pattern": "weaver.passalong.dev", "custom_domain": true }],
+  // Wrangler creates the database on first deploy when no database_id is given.
+  "d1_databases": [{ "binding": "DB", "database_name": "weaver-tales" }]
+}

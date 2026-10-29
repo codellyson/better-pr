@@ -1,0 +1,71 @@
+// Tale storage and the conjure rate limit. `db` is a D1 database, or anything with D1's
+// prepare(sql).bind(...).first() / .all() / .run() shape (see sqliteAsD1 for local dev and tests).
+
+// Anyone may conjure without signing in, so these caps are what keeps the model bill bounded.
+export const PER_VISITOR_PER_HOUR = 12, PER_DAY = 300;
+
+const SCHEMA = [
+  'CREATE TABLE IF NOT EXISTS conjures (visitor TEXT NOT NULL, at INTEGER NOT NULL)',
+  'CREATE INDEX IF NOT EXISTS conjures_by_visitor ON conjures(visitor, at)',
+  `CREATE TABLE IF NOT EXISTS tales (id TEXT PRIMARY KEY, title TEXT NOT NULL, tradition TEXT NOT NULL, opening TEXT NOT NULL,
+    paragraphs TEXT NOT NULL, moral TEXT NOT NULL, "cast" TEXT NOT NULL, created_at INTEGER NOT NULL)`,
+  'CREATE INDEX IF NOT EXISTS tales_newest ON tales(created_at)',
+];
+const ready = new WeakMap();
+export function prepareSchema(db) {
+  if (!ready.has(db)) ready.set(db, (async () => { for (const sql of SCHEMA) await db.prepare(sql).run(); })());
+  return ready.get(db);
+}
+
+export class LimitError extends Error {}
+
+// Records the attempt only when it is allowed, so refused visitors don't extend their own wait.
+export async function claimConjure(db, visitor, now = Date.now()) {
+  await prepareSchema(db);
+  await db.prepare('DELETE FROM conjures WHERE at<?').bind(now - 86_400_000).run();
+  const today = await db.prepare('SELECT COUNT(*) AS n FROM conjures').first();
+  if (today.n >= PER_DAY) throw new LimitError('Weaver has told all its tales for today. Come back tomorrow.');
+  const hour = await db.prepare('SELECT COUNT(*) AS n FROM conjures WHERE visitor=? AND at>?').bind(visitor, now - 3_600_000).first();
+  if (hour.n >= PER_VISITOR_PER_HOUR) throw new LimitError('That is a lot of tales for one hour. Rest by the fire and come back soon.');
+  await db.prepare('INSERT INTO conjures(visitor,at) VALUES(?,?)').bind(visitor, now).run();
+}
+
+const slug = (title) => title.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'tale';
+
+export async function saveTale(db, tale, now = Date.now()) {
+  await prepareSchema(db);
+  const id = `${slug(tale.title)}-${crypto.randomUUID().slice(0, 6)}`;
+  await db.prepare('INSERT INTO tales(id,title,tradition,opening,paragraphs,moral,"cast",created_at) VALUES(?,?,?,?,?,?,?,?)')
+    .bind(id, tale.title, tale.tradition, tale.opening, JSON.stringify(tale.paragraphs), tale.moral, JSON.stringify(tale.cast || []), now).run();
+  return id;
+}
+
+const fromRow = (row) => row && { ...row, paragraphs: JSON.parse(row.paragraphs), cast: JSON.parse(row.cast) };
+
+export async function getTale(db, id) {
+  await prepareSchema(db);
+  return fromRow(await db.prepare('SELECT * FROM tales WHERE id=?').bind(id).first());
+}
+
+export async function listTales(db, { limit = 30, before = Number.MAX_SAFE_INTEGER } = {}) {
+  await prepareSchema(db);
+  const { results } = await db.prepare('SELECT id,title,tradition,"cast",moral,created_at FROM tales WHERE created_at<? ORDER BY created_at DESC LIMIT ?')
+    .bind(before, limit).all();
+  return results.map(row => ({ ...row, cast: JSON.parse(row.cast) }));
+}
+
+// Wraps node:sqlite in D1's async statement shape, for `nuxt dev` and the tests.
+export function sqliteAsD1(database) {
+  return {
+    prepare(sql) {
+      let values = [];
+      const statement = {
+        bind(...args) { values = args; return statement; },
+        async first() { return database.prepare(sql).get(...values) ?? null; },
+        async all() { return { results: database.prepare(sql).all(...values) }; },
+        async run() { database.prepare(sql).run(...values); return { success: true }; },
+      };
+      return statement;
+    },
+  };
+}

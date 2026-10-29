@@ -1,0 +1,90 @@
+@import "tailwindcss";
+@import "@nuxt/ui";
+@import "@fontsource-variable/fraunces/full.css";
+@import "@fontsource-variable/literata/index.css";
+@import "@fontsource-variable/literata/wght-italic.css";
+
+:root {
+  --ui-primary: #d8936a;
+  --ui-bg: #171916;
+  --ui-bg-muted: #1d201c;
+  --ui-bg-elevated: #252923;
+  --ui-bg-accented: #30352d;
+  --ui-border: #343a32;
+  --ui-border-muted: #2b3029;
+  --ui-border-accented: #3f463c;
+  --ui-text: #e8ebe4;
+  --ui-text-highlighted: #f4f6f1;
+  --ui-text-toned: #c9d0c5;
+  --ui-text-inverted: #171916;
+  --ui-text-muted: #a9b1a6;
+  --ui-text-dimmed: #8f998d;
+  /* Storybook type: Fraunces (soft, wonky) for titles, Literata for the told story. Both cover Yoruba tone marks. */
+  --font-tale: 'Fraunces Variable', Georgia, serif;
+  --font-story: 'Literata Variable', Georgia, serif;
+  color-scheme: dark;
+}
+html, body { min-height: 100%; }
+body { margin: 0; background: var(--ui-bg); color: var(--ui-text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 14px; line-height: 1.5; }
+h1, h2, p { margin: 0; }
+a { color: inherit; text-decoration: none; }
+
+.top-bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 60px; padding: 0 clamp(20px, 4vw, 56px); border-bottom: 1px solid var(--ui-border); background: var(--ui-bg); }
+.brand { display: flex; align-items: center; gap: 12px; color: var(--ui-text); }
+.brand img { height: 30px; width: auto; display: block; }
+.brand strong { font-family: var(--font-tale); font-variation-settings: "SOFT" 100, "WONK" 1; font-weight: 600; font-size: 21px; }
+.top-nav { display: flex; align-items: center; gap: 26px; }
+.top-nav a { color: var(--ui-text-muted); font-size: 14px; font-weight: 500; padding: 19px 2px; box-shadow: inset 0 -2px 0 transparent; }
+.top-nav a:hover { color: var(--ui-text); }
+.top-nav a.router-link-exact-active, .top-nav a.active { color: var(--ui-text); box-shadow: inset 0 -2px 0 var(--ui-primary); }
+.tagline { font-family: var(--font-story); font-style: italic; color: var(--ui-text-muted); font-size: 14px; }
+
+.page { width: min(100%, 820px); margin: 0 auto; padding: 48px clamp(20px, 4vw, 56px) 100px; }
+.muted { color: var(--ui-text-muted); }
+.helper { color: var(--ui-text-muted); font-size: 12px; }
+.top-gap { margin-top: 24px; }
+.button-row { display: flex; flex-wrap: wrap; gap: 10px; }
+
+.display { font-family: var(--font-tale); font-variation-settings: "SOFT" 100, "WONK" 1; font-weight: 600; letter-spacing: -.01em; font-size: clamp(32px, 4.6vw, 48px); line-height: 1.08; }
+
+.conjure { margin-top: min(7vh, 64px); }
+.conjure-mark { display: block; height: 112px; width: auto; margin-bottom: 30px; }
+.lede { font-family: var(--font-story); color: var(--ui-text-muted); font-size: 18px; line-height: 1.6; margin: 14px 0 32px; max-width: 54ch; }
+.conjure-form { display: grid; gap: 10px; border-top: 1px solid var(--ui-border); padding-top: 24px; }
+.conjure-form label { font-family: var(--font-story); font-weight: 600; }
+.conjure-row { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; }
+.tradition-select { width: 190px; }
+.sparks { margin-top: 32px; display: grid; gap: 10px; }
+.spark-list { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.tale { font-family: var(--font-story); font-size: 19px; line-height: 1.8; }
+.tale > p { margin: 0 0 18px; max-width: 64ch; }
+.tale-tradition { font-family: var(--font-tale); font-variation-settings: "SOFT" 100; color: var(--ui-primary); font-size: 14px; font-weight: 600; letter-spacing: .02em; margin-bottom: 10px !important; }
+.tale h1 { margin-bottom: 26px; }
+.tale-opening { font-style: italic; color: var(--ui-text-muted); font-size: 20px; }
+.tale-first::first-letter { font-family: var(--font-tale); font-variation-settings: "SOFT" 100, "WONK" 1; float: left; font-size: 3.4em; line-height: .9; padding: 6px 10px 0 0; color: var(--ui-primary); font-weight: 600; }
+.tale-moral { border-left: 2px solid var(--ui-primary); padding-left: 16px; font-style: italic; font-size: 20px; margin-top: 28px !important; }
+.tale .button-row { margin-top: 34px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+.tale::after { content: ''; display: block; clear: both; }
+.tale-cast { float: right; display: grid; gap: 14px; width: 210px; margin: 6px 0 20px 32px; }
+.portrait { margin: 0; }
+.portrait img { display: block; width: 100%; height: auto; border-radius: 14px; border: 1px solid var(--ui-border); }
+.portrait figcaption { font-family: var(--font-story); color: var(--ui-text-muted); font-size: 12px; margin-top: 7px; text-align: center; }
+
+.library-intro { font-family: var(--font-story); color: var(--ui-text-muted); font-size: 17px; margin: 12px 0 30px; }
+.library { border-top: 1px solid var(--ui-border); }
+.library-item { display: flex; align-items: center; gap: 18px; padding: 16px 0; border-bottom: 1px solid var(--ui-border-muted); }
+.library-item:hover h2 { color: var(--ui-primary); }
+.library-item img, .library-item .no-portrait { width: 64px; height: 64px; flex: none; border-radius: 12px; border: 1px solid var(--ui-border); object-fit: cover; }
+.library-item .no-portrait { display: grid; place-items: center; background: var(--ui-bg-muted); color: var(--ui-primary); font-family: var(--font-tale); font-size: 26px; }
+.library-item h2 { font-family: var(--font-tale); font-variation-settings: "SOFT" 100; font-size: 20px; font-weight: 600; line-height: 1.25; }
+.library-item p { font-family: var(--font-story); color: var(--ui-text-muted); font-size: 13px; margin-top: 3px; }
+.empty { font-family: var(--font-story); color: var(--ui-text-muted); font-size: 17px; padding: 30px 0; }
+
+@media (max-width: 680px) {
+  .tagline { display: none; }
+  .top-nav { gap: 18px; }
+  .page { padding-top: 28px; }
+  .tradition-select, .conjure-row > button { width: 100%; }
+  .tale-cast { float: none; width: 100%; margin: 0 0 22px; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+}

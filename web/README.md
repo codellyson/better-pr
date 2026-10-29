@@ -1,22 +1,26 @@
 # Weaver web
 
-Weaver web is an invite-only team workspace with email sign-in. The repository and shipping features were removed; the workspace page is empty until a new purpose is chosen. The macOS app remains available.
+Weaver is a conjurer of African folktales. A visitor gives a seed (a creature, a lesson, a place) and optionally a tradition, and Weaver tells an original tale in that tradition's fireside style, labelled honestly with the tradition it draws on. There is no sign-in. The macOS app remains available.
+
+It is a Nuxt app rendered on the server, so every page arrives as finished HTML for search engines and link previews. Every tale is saved and gets its own page at `/tales/<title>-<id>`, listed newest first at `/tales` and in `/sitemap.xml`. Tales are public.
+
+Tales come from Claude (`claude-opus-5-5`) through the Anthropic SDK, with server-side refusal fallback enabled. Because anyone can conjure, each visitor is limited to 12 tales an hour and the whole site to 300 a day (`server/utils/tales.js`); visitors are counted by a hash of their IP address. Tales whose cast includes Ìjàpá, Kwaku Ananse, Mbe or Sungura show that trickster's portrait from `public/cast/`.
 
 ## Run locally
 
-Use Node 22.18 or newer. Run `npm install` first.
+Use Node 22.13 or newer. Run `npm install` first.
 
-1. Copy `.env.example` to `.env` and set `FIRST_MEMBER_EMAIL` to the first person's email address.
-2. Load the environment: `set -a; source .env; set +a`.
-3. Start with `npm start` from `web/`, then open `http://localhost:3333`.
-4. Sign in with an emailed link or six-digit code. Locally the email prints to the server log. The `FIRST_MEMBER_EMAIL` address opens the workspace; a workspace created before email sign-in attaches that address to its first member. Everyone in the workspace is equal: any member can invite teammates by email from the Team page, and invitations last seven days.
+1. Copy `.env.example` to `.env` and set `NUXT_ANTHROPIC_API_KEY`.
+2. Run `npm run dev` and open `http://localhost:3000`.
 
-`npm test` runs the tests. `/health` reports process health. The SQLite database is stored at `DB_PATH` with WAL enabled; back up the database and its WAL file together or use SQLite's online backup facility.
+Locally, tales are stored in `.data/weaver.sqlite`. Without a key the page loads and says the conjurer is resting. `npm test` runs the storage and rate-limit tests.
 
 ## Cloudflare deployment
 
-`weaver.passalong.dev` runs on a Cloudflare Worker with one SQLite-backed Durable Object for workspace state. `cloudflare.config.ts` declares the custom domain and bindings. Run `npm run build` to validate the Worker bundle. `npm run deploy` publishes it after `cf auth login`.
+`weaver.passalong.dev` runs on a Cloudflare Worker built by Nuxt's `cloudflare_module` preset, with tales and rate-limit counts in the D1 database `weaver-tales` (binding `DB`). `wrangler.jsonc` holds the Worker name, custom domain and D1 binding; Nuxt merges it into `.output/server/wrangler.json` at build time.
 
-The deployed Worker requires `FIRST_MEMBER_EMAIL` and sends sign-in email through the `EMAIL` Cloudflare Email Service binding from `weaver@passalong.dev`; onboard the domain first with `wrangler email sending enable passalong.dev`. Set `FIRST_MEMBER_EMAIL` in the ignored `web/.env` file, then run `npm run secrets:first-member` from `web/`. The command uploads only that value to the `weaver-web` Worker through a temporary, mode-0600 request file and does not print it.
+1. Sign in with `npx wrangler login`.
+2. Set the key once: `npx wrangler secret put NUXT_ANTHROPIC_API_KEY`.
+3. Deploy with `npm run deploy`. Wrangler creates the D1 database on the first deploy.
 
-Databases from the earlier release keep their repository, run and connected-account tables; nothing reads them any more.
+If Cloudflare requests fail with `fetch failed` on a network without working IPv6, prefix commands with `NODE_OPTIONS=--dns-result-order=ipv4first`.
