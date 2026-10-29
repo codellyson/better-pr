@@ -39,7 +39,7 @@ async function withGitHub(handler, work) {
 
 test('pending GitHub invitations are listed for the signed-in member', async () => {
   const { call } = setup();
-  await withGitHub((_, path) => path === '/user/repository_invitations' ? [{
+  await withGitHub((_, path) => path === '/user/orgs' ? [{ login: 'example-org' }] : path === '/user/repository_invitations' ? [{
     id: 42, permissions: 'write', created_at: '2026-10-01T00:00:00Z', inviter: { login: 'faith' },
     repository: { full_name: 'faith/pay-frontend', private: true },
   }] : undefined, async () => {
@@ -47,6 +47,7 @@ test('pending GitHub invitations are listed for the signed-in member', async () 
     assert.equal(result.status, 200);
     assert.deepEqual(result.data.items, [{ id: 42, repo: 'faith/pay-frontend', inviter: 'faith', permissions: 'write',
       createdAt: '2026-10-01T00:00:00Z', private: true }]);
+    assert.deepEqual(result.data.orgs, ['example-org']);
   });
 });
 

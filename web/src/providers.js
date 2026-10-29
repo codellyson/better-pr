@@ -15,7 +15,7 @@ export function oauthURL(provider, config, state, verifier) {
   url.searchParams.set('redirect_uri', redirect);
   url.searchParams.set('response_type', 'code');
   url.searchParams.set('state', state);
-  if (provider === 'github') url.searchParams.set('scope', 'read:user repo');
+  if (provider === 'github') url.searchParams.set('scope', 'read:user repo read:org');
   else {
     url.searchParams.set('scope', 'read_user api');
     url.searchParams.set('code_challenge', createHash('sha256').update(verifier).digest('base64url'));
@@ -146,6 +146,13 @@ export async function listInvitations(ctx, memberId) {
   const rows = await api(ctx.db, ctx.cipher, ctx.config, memberId, 'github', '/user/repository_invitations?per_page=100');
   return rows.map(row => ({ id: row.id, repo: row.repository.full_name, inviter: row.inviter?.login || null,
     permissions: row.permissions, createdAt: row.created_at, private: !!row.repository.private }));
+}
+
+// Organizations that restrict OAuth apps hide their private repos from /user/repos without an error.
+// read:org lets private memberships show here, so the UI can name the organizations that list nothing.
+export async function listOrganizations(ctx, memberId) {
+  const rows = await api(ctx.db, ctx.cipher, ctx.config, memberId, 'github', '/user/orgs?per_page=100');
+  return rows.map(row => row.login);
 }
 
 export async function acceptInvitation(ctx, memberId, id) {

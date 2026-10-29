@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createSession, sessionFor, createRun, transition } from './store.js';
 import { cookie, digest, randomToken, readCookie, requireSameOrigin, safeEqual, tokenCipher } from './security.js';
-import { acceptInvitation, api, branchSHA, checks, compareBranches, exchangeCode, getRequest, getRequestExtras, listInvitations, listRepositories, listRequests, oauthURL, productionBranch, providerUser } from './providers.js';
+import { acceptInvitation, api, branchSHA, checks, compareBranches, exchangeCode, getRequest, getRequestExtras, listInvitations, listOrganizations, listRepositories, listRequests, oauthURL, productionBranch, providerUser } from './providers.js';
 import { blocker, gate, makeEngine, prodOf } from './engine.js';
 import { deliveryId, verifyWebhook } from './webhooks.js';
 import { issueLoginCode, normalEmail, redeemLoginCode, validEmail } from './login.js';
@@ -194,7 +194,9 @@ async function route(req, res) {
   }
   if (path === '/api/invitations' && req.method === 'GET') {
     if (!db.prepare("SELECT 1 FROM identities WHERE member_id=? AND provider='github'").get(user.id)) return send(res, 200, { items: [] });
-    return send(res, 200, { items: await listInvitations(ctx, user.id) });
+    const [items, orgs] = await Promise.all([listInvitations(ctx, user.id), listOrganizations(ctx, user.id)]);
+    // GitHub's page for this OAuth app has a Grant or Request button next to each organization.
+    return send(res, 200, { items, orgs, accessURL: `https://github.com/settings/connections/applications/${config.github.clientId}` });
   }
   const acceptRoute = path.match(/^\/api\/invitations\/(\d{1,20})\/accept$/);
   if (acceptRoute && req.method === 'POST') {
