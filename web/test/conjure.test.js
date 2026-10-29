@@ -16,11 +16,13 @@ test('a saved tale gets a readable link and comes back whole', async () => {
 
 test('the library lists newest first and pages by time', async () => {
   const db = fresh();
-  const old = await saveTale(db, { ...TALE, title: 'Old' }, 1000);
-  const recent = await saveTale(db, { ...TALE, title: 'New' }, 2000);
+  const old = await saveTale(db, { ...TALE, title: 'Old' }, 'user-1', 1000);
+  const recent = await saveTale(db, { ...TALE, title: 'New' }, 'user-2', 2000);
   assert.deepEqual((await listTales(db)).map(t => t.id), [recent, old]);
   assert.deepEqual((await listTales(db, { before: 2000 })).map(t => t.id), [old]);
   assert.deepEqual((await listTales(db))[0].cast, ['ijapa']);
+  assert.deepEqual((await listTales(db, { author: 'user-1' })).map(t => t.id), [old]);
+  assert.equal('user_id' in (await getTale(db, old)), false, 'authors stay private');
 });
 
 test('one visitor gets twelve tales an hour, others are unaffected, refusals are not counted', async () => {

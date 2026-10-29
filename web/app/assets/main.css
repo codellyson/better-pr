@@ -88,3 +88,7 @@ a { color: inherit; text-decoration: none; }
   .tradition-select, .conjure-row > button { width: 100%; }
   .tale-cast { float: none; width: 100%; margin: 0 0 22px; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
 }
+.nav-action { color: var(--ui-text-muted); font-size: 14px; font-weight: 500; background: none; border: 0; padding: 19px 2px; cursor: pointer; }
+.nav-action:hover { color: var(--ui-text); }
+.signin { max-width: 560px; }
+.signin .display { margin-top: min(6vh, 48px); }

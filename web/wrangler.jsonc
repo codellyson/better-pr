@@ -6,5 +6,8 @@
   "workers_dev": false,
   "routes": [{ "pattern": "weaver.passalong.dev", "custom_domain": true }],
   // Wrangler creates the database on first deploy when no database_id is given.
-  "d1_databases": [{ "binding": "DB", "database_name": "weaver-tales" }]
+  "d1_databases": [{ "binding": "DB", "database_name": "weaver-tales" }],
+  // Sign-in emails; passalong.dev is already onboarded to Cloudflare Email Service.
+  "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["weaver@passalong.dev"] }],
+  "vars": { "EMAIL_FROM": "weaver@passalong.dev" }
 }

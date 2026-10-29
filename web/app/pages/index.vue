@@ -13,6 +13,7 @@ useSeoMeta({
 });
 
 const { data: info } = await useFetch('/api/traditions');
+const { me } = useMe();
 const spark = ref(''), tradition = ref('any'), conjuring = ref(false), notice = ref('');
 const route = useRoute();
 // "Tell it again" on a tale page sends its seed back here.
@@ -27,7 +28,10 @@ async function conjure() {
     await navigateTo({ path: `/tales/${id}`, query: { spark: spark.value || undefined, tradition: tradition.value === 'any' ? undefined : tradition.value } });
   } catch (e) { notice.value = e.data?.statusMessage || e.statusMessage || 'The tale slipped away. Try again.'; conjuring.value = false; }
 }
-function useSpark(item) { spark.value = item.spark; tradition.value = item.tradition; conjure(); }
+function useSpark(item) {
+  spark.value = item.spark; tradition.value = item.tradition;
+  if (me.value) conjure(); else navigateTo({ path: '/signin', query: { next: `/?spark=${encodeURIComponent(item.spark)}&tradition=${item.tradition}` } });
+}
 </script>
 
 <template>
@@ -38,7 +42,7 @@ function useSpark(item) { spark.value = item.spark; tradition.value = item.tradi
       <img class="conjure-mark" src="/weaver-mark.png" alt="" aria-hidden="true" width="131" height="256">
       <h1 class="display">What tale shall we conjure tonight?</h1>
       <p class="lede">Give Weaver a seed — a creature, a lesson, a place — and it spins a folktale in the way of Africa's fireside storytellers.</p>
-      <form class="conjure-form" @submit.prevent="conjure"><label for="spark">The seed of the tale</label><UTextarea id="spark" v-model="spark" :rows="2" :maxlength="200" placeholder="Why the hare has long ears… a boy who would not share… or leave it blank to be surprised" class="w-full" autoresize /><div class="conjure-row"><USelect v-model="tradition" :items="[{ label: 'Any tradition', value: 'any' }, ...(info?.traditions || []).map(t => ({ label: t, value: t }))]" aria-label="Storytelling tradition" class="tradition-select" /><UButton type="submit" color="primary" size="lg" :loading="conjuring" :disabled="info && !info.ready">{{ conjuring ? 'Conjuring…' : 'Conjure a tale' }}</UButton></div></form>
+      <form class="conjure-form" @submit.prevent="conjure"><label for="spark">The seed of the tale</label><UTextarea id="spark" v-model="spark" :rows="2" :maxlength="200" placeholder="Why the hare has long ears… a boy who would not share… or leave it blank to be surprised" class="w-full" autoresize /><div class="conjure-row"><USelect v-model="tradition" :items="[{ label: 'Any tradition', value: 'any' }, ...(info?.traditions || []).map(t => ({ label: t, value: t }))]" aria-label="Storytelling tradition" class="tradition-select" /><UButton v-if="me" type="submit" color="primary" size="lg" :loading="conjuring" :disabled="info && !info.ready">{{ conjuring ? 'Conjuring…' : 'Conjure a tale' }}</UButton><UButton v-else color="primary" size="lg" :to="{ path: '/signin', query: { next: '/' } }">Sign in to conjure</UButton></div></form>
       <div class="sparks"><span class="muted">Or call on a trickster</span><div class="spark-list"><UButton v-for="item in SPARKS" :key="item.label" variant="soft" color="neutral" :disabled="conjuring || (info && !info.ready)" @click="useSpark(item)">{{ item.label }} <span class="muted">· {{ item.tradition }}</span></UButton></div></div>
       <p v-if="conjuring" class="helper top-gap" role="status">Weaver is gathering the threads of your tale. This can take half a minute.</p>
     </section>

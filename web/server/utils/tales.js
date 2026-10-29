@@ -10,10 +10,20 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS tales (id TEXT PRIMARY KEY, title TEXT NOT NULL, tradition TEXT NOT NULL, opening TEXT NOT NULL,
     paragraphs TEXT NOT NULL, moral TEXT NOT NULL, "cast" TEXT NOT NULL, created_at INTEGER NOT NULL)`,
   'CREATE INDEX IF NOT EXISTS tales_newest ON tales(created_at)',
+  'CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL)',
+  `CREATE TABLE IF NOT EXISTS login_codes (id TEXT PRIMARY KEY, email TEXT NOT NULL, code_hash TEXT NOT NULL, link_hash TEXT NOT NULL UNIQUE,
+    attempts INTEGER NOT NULL DEFAULT 0, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL)`,
 ];
+// Columns added after a table first shipped; each fails harmlessly once it exists.
+const ADDED_COLUMNS = ['ALTER TABLE tales ADD COLUMN user_id TEXT'];
 const ready = new WeakMap();
 export function prepareSchema(db) {
-  if (!ready.has(db)) ready.set(db, (async () => { for (const sql of SCHEMA) await db.prepare(sql).run(); })());
+  if (!ready.has(db)) ready.set(db, (async () => {
+    for (const sql of SCHEMA) await db.prepare(sql).run();
+    for (const sql of ADDED_COLUMNS) await db.prepare(sql).run().catch(error => { if (!/duplicate column/i.test(error.message)) throw error; });
+    await db.prepare('CREATE INDEX IF NOT EXISTS tales_by_author ON tales(user_id, created_at)').run();
+  })());
   return ready.get(db);
 }
 
@@ -32,11 +42,11 @@ export async function claimConjure(db, visitor, now = Date.now()) {
 
 const slug = (title) => title.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'tale';
 
-export async function saveTale(db, tale, now = Date.now()) {
+export async function saveTale(db, tale, userId = null, now = Date.now()) {
   await prepareSchema(db);
   const id = `${slug(tale.title)}-${crypto.randomUUID().slice(0, 6)}`;
-  await db.prepare('INSERT INTO tales(id,title,tradition,opening,paragraphs,moral,"cast",created_at) VALUES(?,?,?,?,?,?,?,?)')
-    .bind(id, tale.title, tale.tradition, tale.opening, JSON.stringify(tale.paragraphs), tale.moral, JSON.stringify(tale.cast || []), now).run();
+  await db.prepare('INSERT INTO tales(id,title,tradition,opening,paragraphs,moral,"cast",user_id,created_at) VALUES(?,?,?,?,?,?,?,?,?)')
+    .bind(id, tale.title, tale.tradition, tale.opening, JSON.stringify(tale.paragraphs), tale.moral, JSON.stringify(tale.cast || []), userId, now).run();
   return id;
 }
 
@@ -44,13 +54,14 @@ const fromRow = (row) => row && { ...row, paragraphs: JSON.parse(row.paragraphs)
 
 export async function getTale(db, id) {
   await prepareSchema(db);
-  return fromRow(await db.prepare('SELECT * FROM tales WHERE id=?').bind(id).first());
+  return fromRow(await db.prepare('SELECT id,title,tradition,opening,paragraphs,moral,"cast",created_at FROM tales WHERE id=?').bind(id).first());
 }
 
-export async function listTales(db, { limit = 30, before = Number.MAX_SAFE_INTEGER } = {}) {
+// `author` limits the list to one user's tales; the author is never exposed in public results.
+export async function listTales(db, { limit = 30, before = Number.MAX_SAFE_INTEGER, author = null } = {}) {
   await prepareSchema(db);
-  const { results } = await db.prepare('SELECT id,title,tradition,"cast",moral,created_at FROM tales WHERE created_at<? ORDER BY created_at DESC LIMIT ?')
-    .bind(before, limit).all();
+  const { results } = await db.prepare(`SELECT id,title,tradition,"cast",moral,created_at FROM tales WHERE created_at<?${author ? ' AND user_id=?' : ''} ORDER BY created_at DESC LIMIT ?`)
+    .bind(...(author ? [before, author, limit] : [before, limit])).all();
   return results.map(row => ({ ...row, cast: JSON.parse(row.cast) }));
 }
 
