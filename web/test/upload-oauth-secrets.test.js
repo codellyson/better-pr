@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
-test('OAuth secret upload sends only the selected pair to the configured Cloudflare account', () => {
+test('secret upload sends only FIRST_MEMBER_EMAIL to the configured Cloudflare account', () => {
   const root = mkdtempSync(join(tmpdir(), 'weaver-secrets-test-'));
   try {
     const script = join(root, 'scripts/upload-oauth-secrets.mjs');
@@ -27,24 +27,16 @@ fs.writeFileSync(process.env.CAPTURE, JSON.stringify({
 }));
 `, { mode: 0o755 });
 
-    for (const [provider, prefix, id, secret] of [['gitlab', 'GITLAB', 'gl-id', 'gl-secret'], ['github', 'GITHUB', 'gh-id', 'gh-secret']]) {
-      const capture = join(root, `${provider}.json`);
-      const result = spawnSync(process.execPath, [script, provider], { env: { ...process.env, CAPTURE: capture }, encoding: 'utf8' });
-      assert.equal(result.status, 0, result.stderr);
-      const sent = JSON.parse(readFileSync(capture, 'utf8'));
-      assert.deepEqual(sent.args, ['workers', 'secrets', 'bulk', '--worker', 'weaver-web', '--file']);
-      assert.deepEqual(sent.body, { secrets: {
-        [`${prefix}_CLIENT_ID`]: { type: 'secret_text', text: id },
-        [`${prefix}_CLIENT_SECRET`]: { type: 'secret_text', text: secret },
-      } });
-      assert.equal(sent.mode, 0o600);
-      assert.deepEqual(sent.leaked, []);
-      assert.equal(sent.account, '00000000000000000000000000000000');
-    }
     const capture = join(root, 'first-member.json');
     const result = spawnSync(process.execPath, [script, 'first-member'], { env: { ...process.env, CAPTURE: capture }, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(JSON.parse(readFileSync(capture, 'utf8')).body, { secrets: { FIRST_MEMBER_EMAIL: { type: 'secret_text', text: 'first@example.com' } } });
+    const sent = JSON.parse(readFileSync(capture, 'utf8'));
+    assert.deepEqual(sent.args, ['workers', 'secrets', 'bulk', '--worker', 'weaver-web', '--file']);
+    assert.deepEqual(sent.body, { secrets: { FIRST_MEMBER_EMAIL: { type: 'secret_text', text: 'first@example.com' } } });
+    assert.equal(sent.mode, 0o600);
+    assert.deepEqual(sent.leaked, []);
+    assert.equal(sent.account, '00000000000000000000000000000000');
+    assert.notEqual(spawnSync(process.execPath, [script, 'github'], { encoding: 'utf8' }).status, 0);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

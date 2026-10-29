@@ -59,30 +59,16 @@ export class WeaverWorkspace extends DurableObject {
       ctx.storage.sql.exec(SCHEMA);
       for (const step of MIGRATIONS) { try { ctx.storage.sql.exec(step); } catch (error) { if (!/duplicate column/i.test(error.message)) throw error; } }
       this.db = database(ctx.storage.sql);
+      // The old shipping engine scheduled alarms; nothing handles them now.
+      await ctx.storage.deleteAlarm();
       this.app = createApp({
         db: this.db, env,
         staticFile: () => { throw new Error('Static files are served by the Worker'); },
-        defer: task => ctx.waitUntil(Promise.resolve().then(task)),
       });
-      if (await ctx.storage.getAlarm() === null) this.scheduleAlarm();
     });
   }
 
-  scheduleAlarm() {
-    const next = this.db.prepare("SELECT MIN(next_check_at) AS next_check_at FROM runs WHERE state NOT IN ('done','failed','stopped','needs_confirmation')").get()?.next_check_at;
-    if (next != null) this.ctx.storage.setAlarm(Math.max(Date.now() + 1_000, Math.min(next, Date.now() + 15_000)));
-  }
-
-  async fetch(request) {
-    const response = await serve(this.app, request);
-    this.scheduleAlarm();
-    return response;
-  }
-
-  async alarm() {
-    try { await this.app.due(); }
-    finally { this.scheduleAlarm(); }
-  }
+  fetch(request) { return serve(this.app, request); }
 }
 
 export default {

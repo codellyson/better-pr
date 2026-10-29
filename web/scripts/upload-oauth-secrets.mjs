@@ -8,12 +8,10 @@ import { parseEnv } from 'node:util';
 const target = process.argv[2];
 // Each target uploads only its own values from web/.env.
 const targets = {
-  github: ['GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET'],
-  gitlab: ['GITLAB_CLIENT_ID', 'GITLAB_CLIENT_SECRET'],
   'first-member': ['FIRST_MEMBER_EMAIL'],
 };
 if (!Object.hasOwn(targets, target)) {
-  console.error('Usage: npm run secrets:gitlab, npm run secrets:github or npm run secrets:first-member');
+  console.error('Usage: npm run secrets:first-member');
   process.exit(1);
 }
 

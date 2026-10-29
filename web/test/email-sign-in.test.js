@@ -3,8 +3,7 @@ import test from 'node:test';
 import { openDatabase } from '../src/db.js';
 import { createApp } from '../src/app.js';
 
-const ENV = { BASE_URL: 'https://weaver.example', TOKEN_ENCRYPTION_KEY: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
-  FIRST_MEMBER_EMAIL: 'Admin@Example.com', GITHUB_CLIENT_ID: 'client-id', GITHUB_CLIENT_SECRET: 'client-secret' };
+const ENV = { BASE_URL: 'https://weaver.example', FIRST_MEMBER_EMAIL: 'Admin@Example.com' };
 
 function setup(db = openDatabase(':memory:')) {
   const outbox = [];
@@ -80,16 +79,6 @@ test('any member can invite, and invited teammates are equal', async () => {
   assert.equal((await call('POST', '/api/invites', { email: 'other@example.com' }, teammate.cookies)).status, 201);
   await call('POST', '/auth/email', { email: 'stranger@example.com' });
   assert.equal(outbox.filter(m => m.to === 'stranger@example.com').length, 0, 'uninvited people still get nothing');
-});
-
-test('connecting a code host needs an email session first', async () => {
-  const { call, codeFor } = setup();
-  assert.equal((await call('POST', '/auth/start', { provider: 'github' })).status, 401);
-  await call('POST', '/auth/email', { email: 'admin@example.com' });
-  const admin = (await call('POST', '/auth/verify', { email: 'admin@example.com', code: codeFor('admin@example.com') })).cookies;
-  const started = await call('POST', '/auth/start', { provider: 'github' }, admin);
-  assert.equal(started.status, 200);
-  assert.match(started.data.url, /^https:\/\/github\.com\/login\/oauth\/authorize\?/);
 });
 
 test('a workspace created before email sign-in keeps its first member', async () => {
