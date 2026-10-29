@@ -10,8 +10,6 @@
     "build": "npm run build:ui && node cloudflare/generate-assets.mjs && cf build",
     "deploy": "npm run build:ui && node cloudflare/generate-assets.mjs && cf deploy",
     "dev:ui": "npm --prefix ui run dev",
-    "secrets:gitlab": "node scripts/upload-oauth-secrets.mjs gitlab",
-    "secrets:github": "node scripts/upload-oauth-secrets.mjs github",
     "secrets:first-member": "node scripts/upload-oauth-secrets.mjs first-member",
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",

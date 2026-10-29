@@ -14,4 +14,4 @@ export function openDatabase(path = './data/weaver.db') {
 
 
 
-export { createSession, sessionFor, createRun, transition, schedule } from './store.js';
+export { createSession, sessionFor } from './store.js';
