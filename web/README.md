@@ -17,11 +17,11 @@ Locally, sign-in emails print to the `nuxt dev` log, and data lives in Wrangler'
 
 ## Cloudflare deployment
 
-`weaver.passalong.dev` runs on a Cloudflare Worker built by Nuxt's `cloudflare_module` preset, with tales, accounts, sessions and rate-limit counts in the D1 database `weaver-tales` (binding `DB`). `wrangler.jsonc` holds the Worker name, custom domain, D1 binding and the `EMAIL` binding that sends sign-in mail from `weaver@passalong.dev`; Nuxt merges it into `.output/server/wrangler.json` at build time.
+`weaver.kreativekorna.com` runs on a Cloudflare Worker built by Nuxt's `cloudflare_module` preset, with tales, accounts, sessions and rate-limit counts in the D1 database `weaver-tales` (binding `DB`). `wrangler.jsonc` holds the Worker name, custom domain, D1 binding and the `EMAIL` binding that sends sign-in mail from `weaver@weaver.kreativekorna.com`; Nuxt merges it into `.output/server/wrangler.json` at build time.
 
 1. Sign in with `npx wrangler login`.
 2. One time only, before the first deploy of this app: `npx wrangler delete weaver-web`. That Worker still runs the earlier merge-request app, whose Durable Object data (members, runs, connected accounts) is no longer used; deleting it frees the name and the custom domain. The site is down from this step until step 3 finishes.
-3. Deploy with `npm run deploy`. Wrangler creates the D1 database `weaver-tales` on the first deploy and attaches `weaver.passalong.dev`.
+3. Deploy with `npm run deploy`. Wrangler creates the D1 database `weaver-tales` on the first deploy and attaches `weaver.kreativekorna.com`.
 4. Set the key and owner once: `npx wrangler secret put NUXT_ANTHROPIC_API_KEY` and `npx wrangler secret put NUXT_OWNER_EMAIL`. Until both are set the site reads fine but nobody can conjure.
 5. Check the live site: the home page loads, `/sitemap.xml` answers, and signing in emails a code.
 

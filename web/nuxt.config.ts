@@ -18,7 +18,7 @@ export default defineNuxtConfig({
     anthropicApiKey: '',
     // Only this address may conjure; from NUXT_OWNER_EMAIL.
     ownerEmail: '',
-    public: { siteUrl: 'https://weaver.passalong.dev' },
+    public: { siteUrl: 'https://weaver.kreativekorna.com' },
   },
   // The library moved to the home page.
   routeRules: { '/tales': { redirect: { to: '/', statusCode: 301 } } },

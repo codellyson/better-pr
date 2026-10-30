@@ -4,5 +4,5 @@ export async function sendMail(event, { to, subject, text, html }) {
   if (import.meta.dev) return console.log(`\n[weaver mail] To: ${to}\nSubject: ${subject}\n\n${text}\n`);
   const env = event.context.cloudflare?.env;
   if (!env?.EMAIL) throw createError({ statusCode: 503, statusMessage: 'Email sending is not configured.' });
-  return env.EMAIL.send({ from: { name: 'Weaver', email: env.EMAIL_FROM || 'weaver@passalong.dev' }, to, subject, text, html });
+  return env.EMAIL.send({ from: { name: 'Weaver', email: env.EMAIL_FROM || 'weaver@weaver.kreativekorna.com' }, to, subject, text, html });
 }

@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 Disallow: /api/
-Sitemap: https://weaver.passalong.dev/sitemap.xml
+Sitemap: https://weaver.kreativekorna.com/sitemap.xml
