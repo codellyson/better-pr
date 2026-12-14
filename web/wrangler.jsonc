@@ -1,0 +1,13 @@
+// Merged by Nitro into .output/server/wrangler.json at build time (cloudflare.deployConfig).
+{
+  "name": "weaver-web",
+  "compatibility_date": "2026-10-26",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "routes": [{ "pattern": "weaver.kreativekorna.com", "custom_domain": true }],
+  // Wrangler creates the database on first deploy when no database_id is given.
+  "d1_databases": [{ "binding": "DB", "database_name": "weaver-tales" }],
+  // Sign-in emails; weaver.kreativekorna.com is onboarded to Cloudflare Email Service.
+  "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["weaver@weaver.kreativekorna.com"] }],
+  "vars": { "EMAIL_FROM": "weaver@weaver.kreativekorna.com" }
+}

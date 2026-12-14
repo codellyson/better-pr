@@ -1,0 +1,146 @@
+@import "tailwindcss";
+@import "@nuxt/ui";
+@import "@fontsource-variable/fraunces/full.css";
+@import "@fontsource-variable/literata/index.css";
+@import "@fontsource-variable/literata/wght-italic.css";
+
+/* The chapbook: an old printed storybook. Aged paper, warm ink, two spot colours
+   (printer's red and adire indigo) and a woven-strand rule as the signature. */
+:root {
+  --paper: #f2e7cf;
+  --paper-deep: #e8d9b8;
+  --ink: #2b2018;
+  --ink-soft: #5e4c3b;
+  --red: #9c3b24;
+  --indigo: #2e3c68;
+  --rule: #b9a27c;
+
+  --ui-primary: var(--red);
+  --ui-bg: var(--paper);
+  --ui-bg-muted: var(--paper-deep);
+  --ui-bg-elevated: #f7efdc;
+  --ui-bg-accented: #ddcba5;
+  --ui-border: var(--rule);
+  --ui-border-muted: #d6c39e;
+  --ui-border-accented: #a68d66;
+  --ui-text: var(--ink);
+  --ui-text-highlighted: #1c140e;
+  --ui-text-toned: #3d2f24;
+  --ui-text-inverted: var(--paper);
+  --ui-text-muted: var(--ink-soft);
+  --ui-text-dimmed: #7a6650;
+  /* Storybook type: Fraunces (soft, wonky) for titles, Literata for the told story. Both cover Yoruba tone marks. */
+  --font-tale: 'Fraunces Variable', Georgia, serif;
+  --font-story: 'Literata Variable', Georgia, serif;
+  color-scheme: light;
+}
+html, body { min-height: 100%; }
+body {
+  margin: 0; color: var(--ink); font-family: var(--font-story); font-size: 15px; line-height: 1.55;
+  background-color: var(--paper);
+  /* A faint paper grain; the page stays readable with it off. */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .35 0 0 0 0 .25 0 0 0 0 .12 0 0 0 .07 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+h1, h2, p { margin: 0; }
+a { color: inherit; text-decoration: none; }
+::selection { background: #e6c08f; color: var(--ink); }
+:focus-visible { outline: 2px solid var(--indigo); outline-offset: 3px; border-radius: 2px; }
+html { scrollbar-color: var(--rule) var(--paper); }
+
+/* Running head */
+.top-bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 62px; padding: 0 clamp(20px, 4vw, 56px); background: var(--paper); border-bottom: 3px double var(--rule); }
+.brand { display: flex; align-items: center; gap: 12px; color: var(--ink); }
+.brand img { height: 30px; width: auto; display: block; }
+.brand-name { display: grid; line-height: 1.1; }
+.brand strong { font-family: var(--font-tale); font-variation-settings: "SOFT" 100, "WONK" 1; font-weight: 640; font-size: 21px; }
+.tagline { font-family: var(--font-story); font-style: italic; color: var(--ink-soft); font-size: 12px; margin-top: 2px; }
+.top-nav { display: flex; align-items: center; gap: 26px; }
+.top-nav a, .nav-action { font-family: var(--font-tale); font-variation-settings: "SOFT" 100; color: var(--ink-soft); font-size: 15px; font-weight: 520; padding: 20px 2px; background: none; border: 0; cursor: pointer; box-shadow: inset 0 -2px 0 transparent; }
+.top-nav a:hover, .nav-action:hover { color: var(--red); }
+.top-nav a.router-link-exact-active, .top-nav a.active { color: var(--ink); box-shadow: inset 0 -2px 0 var(--red); }
+
+.page { width: min(100%, 780px); margin: 0 auto; padding: 48px clamp(20px, 4vw, 56px) 100px; }
+.muted { color: var(--ink-soft); }
+.helper { color: var(--ink-soft); font-size: 13px; }
+.top-gap { margin-top: 24px; }
+.button-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.display { font-family: var(--font-tale); font-variation-settings: "SOFT" 100, "WONK" 1; font-weight: 640; letter-spacing: -.012em; font-size: clamp(32px, 4.6vw, 48px); line-height: 1.08; text-wrap: balance; }
+.lede { font-family: var(--font-story); color: var(--ink-soft); font-size: 18px; line-height: 1.6; margin: 14px 0 32px; max-width: 54ch; }
+
+/* The woven rule: two strands crossing, the signature of the whole site. */
+.weave { display: block; width: 100%; height: 14px; }
+
+/* Title page */
+.title-page { text-align: center; padding: min(6vh, 52px) 0 10px; }
+.title-page .weave { margin: 0 auto; max-width: 520px; }
+.title-mark { display: block; height: 120px; width: auto; margin: 30px auto 22px; }
+.title-name { font-family: var(--font-tale); font-variation-settings: "SOFT" 100, "WONK" 1, "opsz" 144; font-weight: 700; font-size: clamp(64px, 12vw, 112px); line-height: .95; letter-spacing: -.02em; color: var(--ink); }
+.title-sub { font-family: var(--font-story); font-style: italic; font-size: clamp(19px, 2.6vw, 24px); color: var(--red); margin-top: 12px; }
+.title-blurb { font-family: var(--font-story); font-size: 16px; line-height: 1.65; color: var(--ink-soft); max-width: 46ch; margin: 22px auto 28px; text-wrap: pretty; }
+.imprint { font-family: var(--font-tale); font-variation-settings: "SOFT" 100; font-size: 12px; letter-spacing: .18em; text-transform: uppercase; color: var(--ink-soft); margin-top: 22px; }
+
+/* Contents */
+.contents { margin-top: 64px; }
+.contents-head { text-align: center; font-family: var(--font-tale); font-variation-settings: "SOFT" 100, "WONK" 1; font-weight: 640; font-size: 30px; letter-spacing: .02em; }
+.contents-note { text-align: center; font-style: italic; color: var(--ink-soft); font-size: 14px; margin: 6px 0 26px; }
+.library { display: grid; }
+.library-item { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 18px; align-items: center; padding: 14px 0; border-bottom: 1px dotted var(--rule); }
+.library-item:first-child { border-top: 1px dotted var(--rule); }
+.library-item .plate { width: 58px; height: 58px; padding: 3px; background: #fbf5e6; border: 1px solid var(--rule); box-shadow: 0 1px 2px rgba(60, 40, 20, .18), 0 6px 14px -8px rgba(60, 40, 20, .35); }
+.library-item .plate img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.library-item .plate.blank { display: grid; place-items: center; font-family: var(--font-tale); font-variation-settings: "SOFT" 100, "WONK" 1; font-size: 28px; font-weight: 700; color: var(--red); }
+.entry-line { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.entry-line h2 { font-family: var(--font-tale); font-variation-settings: "SOFT" 100; font-size: 20px; font-weight: 600; line-height: 1.25; min-width: 0; }
+.entry-line .leader { flex: 1 1 24px; border-bottom: 2px dotted var(--rule); transform: translateY(-5px); min-width: 24px; }
+.entry-line .people { font-family: var(--font-tale); font-variation-settings: "SOFT" 100; font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: var(--indigo); white-space: nowrap; }
+.entry-meta { font-style: italic; color: var(--ink-soft); font-size: 13.5px; margin-top: 3px; }
+.library-item:hover h2, .library-item:focus-visible h2 { color: var(--red); }
+.colophon { margin-top: 56px; text-align: center; }
+.colophon .weave { max-width: 220px; margin: 0 auto 14px; }
+.colophon p { font-style: italic; color: var(--ink-soft); font-size: 14px; }
+.empty { font-style: italic; color: var(--ink-soft); font-size: 17px; padding: 28px 0; text-align: center; }
+.library-intro { font-style: italic; color: var(--ink-soft); font-size: 17px; margin: 12px 0 30px; }
+
+/* Conjure and sign-in */
+.conjure { margin-top: min(7vh, 64px); }
+.conjure-mark { display: block; height: 112px; width: auto; margin-bottom: 30px; }
+.conjure-form { display: grid; gap: 10px; border-top: 3px double var(--rule); padding-top: 24px; }
+.conjure-form label { font-family: var(--font-tale); font-variation-settings: "SOFT" 100; font-weight: 600; font-size: 16px; }
+.conjure-row { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; }
+.tradition-select { width: 190px; }
+.sparks { margin-top: 32px; display: grid; gap: 10px; }
+.spark-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.signin { max-width: 560px; }
+.signin .display { margin-top: min(6vh, 48px); }
+
+/* A told tale */
+.tale { font-family: var(--font-story); font-size: 19px; line-height: 1.8; }
+.tale > p { margin: 0 0 18px; max-width: 64ch; }
+.tale-tradition { font-family: var(--font-tale); font-variation-settings: "SOFT" 100; color: var(--red); font-size: 14px; font-weight: 600; letter-spacing: .02em; margin-bottom: 10px !important; }
+.tale h1 { margin-bottom: 26px; }
+.tale-opening { font-style: italic; color: var(--ink-soft); font-size: 20px; }
+.tale-first::first-letter { font-family: var(--font-tale); font-variation-settings: "SOFT" 100, "WONK" 1; float: left; font-size: 3.6em; line-height: .88; padding: 6px 10px 0 0; color: var(--red); font-weight: 700; }
+.tale-moral { font-style: italic; font-size: 20px; text-align: center; max-width: 52ch !important; margin: 34px auto 0 !important; color: var(--ink); }
+.tale-moral .weave { width: 160px; margin: 0 auto 16px; }
+.tale .button-row { margin-top: 36px; justify-content: center; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+.tale::after { content: ''; display: block; clear: both; }
+.tale-cast { float: right; display: grid; gap: 14px; width: 210px; margin: 6px 0 20px 32px; }
+.portrait { margin: 0; padding: 6px 6px 0; background: #fbf5e6; border: 1px solid var(--rule); box-shadow: 0 1px 2px rgba(60, 40, 20, .18), 0 10px 24px -12px rgba(60, 40, 20, .4); }
+.portrait img { display: block; width: 100%; height: auto; }
+.portrait figcaption { font-family: var(--font-tale); font-variation-settings: "SOFT" 100; font-style: italic; color: var(--ink-soft); font-size: 13px; padding: 7px 0 8px; text-align: center; }
+
+@media (max-width: 680px) {
+  .tagline, .brand-name { display: none; }
+  .top-bar { gap: 12px; padding: 0 16px; }
+  .top-nav { gap: 14px; }
+  .top-nav a, .nav-action { font-size: 14px; white-space: nowrap; }
+  .page { padding-top: 24px; }
+  .contents { margin-top: 48px; }
+  .library-item { grid-template-columns: 48px minmax(0, 1fr); gap: 14px; align-items: start; }
+  .library-item .plate { width: 48px; height: 48px; }
+  .entry-line { flex-wrap: wrap; row-gap: 2px; }
+  .entry-line h2 { font-size: 18px; flex-basis: 100%; }
+  .entry-line .leader { display: none; }
+  .tradition-select, .conjure-row > button { width: 100%; }
+  .tale-cast { float: none; width: 100%; margin: 0 0 22px; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+}
