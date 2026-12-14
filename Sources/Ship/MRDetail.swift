@@ -21,6 +21,7 @@ struct MRDetail: Equatable {
         let stage: String
         let status: String
         let url: String?
+        var jobID: Int? = nil
         var id: String { stage + "/" + name }
         var tone: Tone {
             switch status.lowercased() {
@@ -101,7 +102,7 @@ extension GitLab {
 
         if let pipeline = (m["head_pipeline"] as? [String: Any])?["id"] as? Int {
             let jobs = array((try? await Shell.run("glab", ["api", "projects/\(p)/pipelines/\(pipeline)/jobs?per_page=100"])) ?? Data())
-            d.checks = jobs.map { .init(name: $0["name"] as? String ?? "", stage: $0["stage"] as? String ?? "", status: $0["status"] as? String ?? "", url: $0["web_url"] as? String) }
+            d.checks = jobs.map { .init(name: $0["name"] as? String ?? "", stage: $0["stage"] as? String ?? "", status: $0["status"] as? String ?? "", url: $0["web_url"] as? String, jobID: $0["id"] as? Int) }
                 .sorted { $0.stage == $1.stage ? $0.name < $1.name : $0.stage < $1.stage }
         }
         return d

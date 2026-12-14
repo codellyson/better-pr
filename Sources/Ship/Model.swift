@@ -37,6 +37,9 @@ struct Run: Identifiable, Equatable {
     var riders: [String] = []
     var lines: [String] = []
     var pid: Int32?
+    /// Commit each branch's pipeline was awaited at, and the dev → prod request a promotion merges.
+    var shas: [String: String] = [:]
+    var promoIID: String?
 
     var prodBranch = "prd"
 
@@ -190,8 +193,11 @@ enum RunLog {
                 }
             } else if let m = msg.firstMatch(of: #/^(\S+) pipeline: success$/#) {
                 run.done[m.1 == "dev" ? .devCI : .prdCI] = t
-            } else if let m = msg.firstMatch(of: #/^dev -> (\S+) is/#) {
+            } else if let m = msg.firstMatch(of: #/^waiting for (\S+) pipeline at ([0-9a-f]+)$/#) {
+                run.shas[String(m.1)] = String(m.2)
+            } else if let m = msg.firstMatch(of: #/^dev -> (\S+) is [!#]?(\d*)/#) {
                 run.prodBranch = String(m.1)
+                if !m.2.isEmpty { run.promoIID = String(m.2) }
             } else if msg.hasPrefix("LIVE:") {
                 run.done[.live] = t
                 run.outcome = .live
@@ -578,6 +584,10 @@ final class Store: ObservableObject {
     @Published var destChoice: [String: String] = [:]
     @Published var startingShips: [String: Date] = [:]
     @Published var detailErrors: [String: String] = [:]
+    @Published var activity: [PeerEvent] = []
+    @Published var activityLoaded: Date?
+    @Published var loadingActivity = false
+    @Published var activityError: String?
     @Published var gitlabGroups: [String] { didSet { UserDefaults.standard.set(gitlabGroups, forKey: "gitlabGroups") } }
     @Published var githubOwners: [String] { didSet { UserDefaults.standard.set(githubOwners, forKey: "githubOwners") } }
     var openMain: (() -> Void)?
@@ -638,6 +648,7 @@ final class Store: ObservableObject {
         await reloadMRs()
         await reloadRepos()
         branches = [:]
+        if activityLoaded != nil { await reloadActivity() }
     }
 
     func reloadRepos() async {

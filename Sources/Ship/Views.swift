@@ -3,13 +3,14 @@ import ServiceManagement
 import SwiftUI
 
 enum Place: Hashable {
-    case all, repo(String), history, stopped, accounts
+    case all, activity, repo(String), history, stopped, accounts
 }
 
 private struct RequestDraft: Identifiable {
     let id = UUID()
     let repo: Repo?
     let branch: Branch?
+    var target: String?
 }
 
 struct MainView: View {
@@ -30,6 +31,7 @@ struct MainView: View {
             List(selection: $place) {
                 Section {
                     Label("All lines", systemImage: "point.3.connected.trianglepath.dotted").tag(Place.all)
+                    Label("Team activity", systemImage: "person.2").tag(Place.activity)
                     CountRow(title: "Shipped", icon: "clock.arrow.circlepath", count: store.runs.filter { $0.outcome == .live || $0.outcome == .onDev }.count).tag(Place.history)
                     CountRow(title: "Stopped", icon: "exclamationmark.octagon", count: store.stoppedRuns.count).tag(Place.stopped)
                 }
@@ -74,13 +76,18 @@ struct MainView: View {
             Group {
                 if needsOnboarding || place == .accounts {
                     AccountsView(onboarding: needsOnboarding)
+                } else if place == .activity {
+                    ActivityView(selectedMR: $selectedMR)
                 } else if place == .history {
                     HistoryView(selected: $selected, stoppedOnly: false)
                 } else if place == .stopped {
                     HistoryView(selected: $selected, stoppedOnly: true)
                 } else if case .repo(let project) = place, let repo = store.repos.first(where: { $0.project == project }) {
                     RepoView(repo: repo, search: search, selected: $selected, selectedMR: $selectedMR,
-                             onNewRequest: { branch in requestDraft = RequestDraft(repo: repo, branch: branch) })
+                             onNewRequest: { branch in requestDraft = RequestDraft(repo: repo, branch: branch) },
+                             onProductionRequest: { prod in
+                                 requestDraft = RequestDraft(repo: repo, branch: Branch(name: "dev", title: "Dev → \(prod)", author: "", updated: nil), target: prod)
+                             })
                 } else {
                     LinesView(search: $search, selected: $selected, selectedMR: $selectedMR,
                               onNewRequest: { requestDraft = RequestDraft(repo: nil, branch: nil) })
@@ -163,12 +170,13 @@ struct MainView: View {
         .animation(.easeOut(duration: 0.2), value: store.notice)
         .sheet(isPresented: $showShipSheet) { ShipSheet() }
         .sheet(item: $requestDraft) { draft in
-            CreateRequestSheet(initialRepo: draft.repo, initialBranch: draft.branch)
+            CreateRequestSheet(initialRepo: draft.repo, initialBranch: draft.branch, initialTarget: draft.target)
         }
         .onAppear {
             // `open Ship.app --args -startPlace accounts|repo:<project>` lands on that page.
             switch UserDefaults.standard.string(forKey: "startPlace") {
             case "accounts": place = .accounts
+            case "activity": place = .activity
             case let p? where p.hasPrefix("repo:"): place = .repo(String(p.dropFirst(5)))
             default: break
             }
@@ -199,6 +207,7 @@ struct MainView: View {
     private var title: String {
         switch place {
         case .repo(let p): return store.repos.first { $0.project == p }?.name ?? "Repo"
+        case .activity: return "Team activity"
         case .history: return "Shipped"
         case .stopped: return "Stopped"
         case .accounts: return "Accounts"
@@ -528,6 +537,7 @@ struct RepoView: View {
     @Binding var selected: Run.ID?
     @Binding var selectedMR: OpenMR.ID?
     let onNewRequest: (Branch?) -> Void
+    let onProductionRequest: (String) -> Void
     @State private var loadingBranches = false
 
     private var runs: [Run] { store.liveRuns.filter { $0.project == repo.project } }
@@ -553,7 +563,7 @@ struct RepoView: View {
                         Spacer(minLength: 0)
                         Button(repo.host == .github ? "New PR…" : "New MR…") { onNewRequest(nil) }
                             .buttonStyle(.borderedProminent)
-                        PromoteButton(repo: repo)
+                        PromoteButton(repo: repo, onOpenRequest: onProductionRequest)
                         Button(repo.host == .github ? "Open in GitHub" : "Open in GitLab") { open(repo.webURL) }
                     }
                 }
@@ -898,6 +908,7 @@ struct RunInspector: View {
                     }
                     Button("Show Log") { NSWorkspace.shared.open(run.log) }
                 }
+                PipelineActions(run: run).id(run.id)
                 Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 7) {
                     ForEach(run.stations, id: \.self) { station in
                         GridRow {
@@ -1080,11 +1091,15 @@ struct CreateRequestSheet: View {
     @State private var previewKey: ComparisonKey?
     @State private var loadingKey: ComparisonKey?
 
-    init(initialRepo: Repo?, initialBranch: Branch?) {
+    private let initialTarget: String?
+
+    init(initialRepo: Repo?, initialBranch: Branch?, initialTarget: String? = nil) {
         self.initialRepo = initialRepo
+        self.initialTarget = initialTarget
         _selectedProject = State(initialValue: initialRepo?.project ?? Store.shared.repos.first?.project ?? "")
         _source = State(initialValue: initialBranch?.name ?? "")
         _title = State(initialValue: initialBranch?.title ?? "")
+        _target = State(initialValue: initialTarget ?? "")
     }
 
     private var repo: Repo? {
@@ -1166,6 +1181,16 @@ struct CreateRequestSheet: View {
                                 VStack(alignment: .leading, spacing: 10) {
                                     Text("\(preview.files.count) files · +\(preview.additions) −\(preview.deletions) · \(preview.aheadCommits) commits")
                                         .font(.headline).monospacedDigit()
+                                    if !preview.commits.isEmpty {
+                                        DisclosureGroup("Commits going to \(targetName) · \(preview.commits.count)") {
+                                            VStack(alignment: .leading, spacing: 4) {
+                                                ForEach(Array(preview.commits.enumerated()), id: \.offset) { _, line in
+                                                    Text(line).font(.callout).lineLimit(2).textSelection(.enabled)
+                                                }
+                                            }
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        }
+                                    }
                                     if preview.files.isEmpty && !preview.incomplete {
                                         Text("There are no file changes between these branches.")
                                             .foregroundStyle(.orange)
@@ -1234,6 +1259,10 @@ struct CreateRequestSheet: View {
         .interactiveDismissDisabled(isCreating)
         .task(id: selectedProject) {
             guard let repo else { return }
+            if initialTarget != nil, repo.project == initialRepo?.project, target == initialTarget {
+                await loadPreview()
+                return
+            }
             targetEdited = false
             target = repo.defaultBranch
             let suggested = await store.preferredRequestTarget(for: repo)
@@ -1662,6 +1691,8 @@ struct MRInspector: View {
     let mr: OpenMR
     @State private var open: Set<String> = []
     @State private var confirmProd = false
+    @State private var playCheck: MRDetail.Check?
+    @State private var pipelineBusy = false
 
     private var detail: MRDetail? { store.details[mr.id] }
 
@@ -1696,18 +1727,46 @@ struct MRInspector: View {
                     facts(d)
                     Divider()
                     section("checks", title: checksTitle(d), tone: checksTone(d), autoOpen: checksTone(d) == .bad) {
-                        ForEach(d.checks.sorted { rank($0.tone) < rank($1.tone) }) { c in
-                            Button { if let u = c.url { Ship.open(u) } } label: {
-                                HStack(spacing: 8) {
-                                    ToneDot(tone: c.tone)
-                                    Text(c.name).lineLimit(1)
-                                    Spacer()
-                                    Text(c.status.lowercased()).foregroundStyle(.secondary)
+                        if checksTone(d) == .bad {
+                            Button("Retry Failed Jobs") {
+                                Task {
+                                    pipelineBusy = true
+                                    if await store.retryPipeline(project: mr.project, target: .request(mr.iid)) { await store.loadDetail(mr) }
+                                    pipelineBusy = false
                                 }
-                                .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .disabled(pipelineBusy)
                         }
+                        ForEach(d.checks.sorted { rank($0.tone) < rank($1.tone) }) { c in
+                            HStack(spacing: 8) {
+                                Button { if let u = c.url { Ship.open(u) } } label: {
+                                    HStack(spacing: 8) {
+                                        ToneDot(tone: c.tone)
+                                        Text(c.name).lineLimit(1)
+                                        Spacer()
+                                        Text(c.status.lowercased()).foregroundStyle(.secondary)
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                if c.status.lowercased() == "manual", c.jobID != nil {
+                                    Button("Play…") { playCheck = c }.controlSize(.small).disabled(pipelineBusy)
+                                }
+                            }
+                        }
+                    }
+                    .confirmationDialog("Play \(playCheck?.name ?? "job") on \(mr.mark)\(mr.iid)?",
+                                        isPresented: Binding(get: { playCheck != nil }, set: { if !$0 { playCheck = nil } }),
+                                        presenting: playCheck) { c in
+                        Button("Play \(c.name)") {
+                            Task {
+                                pipelineBusy = true
+                                if let job = c.jobID, await store.playJob(project: mr.project, job: job, name: c.name) { await store.loadDetail(mr) }
+                                pipelineBusy = false
+                            }
+                        }
+                    } message: { c in
+                        Text("Starts the manual job \(c.name) in \(mr.repo) on GitLab.")
                     }
                     section("files", title: "\(d.files.count) file\(d.files.count == 1 ? "" : "s") changed", tone: nil, autoOpen: false) {
                         ForEach(d.files) { f in
@@ -1878,6 +1937,7 @@ extension String {
 struct PromoteButton: View {
     @ObservedObject private var store = Store.shared
     let repo: Repo
+    let onOpenRequest: (String) -> Void
     @State private var confirming = false
 
     private var prod: String? { store.prodBranches[repo.project]?.first }
@@ -1885,12 +1945,17 @@ struct PromoteButton: View {
     var body: some View {
         Group {
             if let prod {
-                Button("Promote dev → \(prod)…") { confirming = true }
-                    .confirmationDialog("Promote dev to \(prod) in \(repo.name)?", isPresented: $confirming) {
-                        Button("Promote to \(prod)") { store.promote(repo.project, to: prod) }
-                    } message: {
-                        Text("Everything on dev that isn't on \(prod) yet goes out, including your teammates' merges.")
-                    }
+                Menu("dev → \(prod)") {
+                    Button("Open \(repo.host == .github ? "PR" : "MR") for Review…") { onOpenRequest(prod) }
+                    Button("Promote Now…") { confirming = true }
+                }
+                .fixedSize()
+                .help("Open a dev → \(prod) request to review first, or promote dev straight away")
+                .confirmationDialog("Promote dev to \(prod) in \(repo.name)?", isPresented: $confirming) {
+                    Button("Promote to \(prod)") { store.promote(repo.project, to: prod) }
+                } message: {
+                    Text("Everything on dev that isn't on \(prod) yet goes out, including your teammates' merges.")
+                }
             }
         }
         .task(id: repo.project) { _ = await store.destinations(for: repo.project) }

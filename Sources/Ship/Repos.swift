@@ -36,6 +36,8 @@ struct RequestDiff {
     let aheadCommits: Int
     let incomplete: Bool
     let webURL: String?
+    /// "author: title" for each non-merge commit the target would gain.
+    var commits: [String] = []
     var additions: Int { files.reduce(0) { $0 + $1.additions } }
     var deletions: Int { files.reduce(0) { $0 + $1.deletions } }
 
@@ -68,7 +70,9 @@ struct RequestDiff {
             $0["collapsed"] as? Bool == true || $0["too_large"] as? Bool == true
         }
         return RequestDiff(files: files, aheadCommits: (root["commits"] as? [Any])?.count ?? 0,
-                           incomplete: incomplete, webURL: root["web_url"] as? String)
+                           incomplete: incomplete, webURL: root["web_url"] as? String,
+                           commits: (root["commits"] as? [[String: Any]] ?? []).filter { ($0["parent_ids"] as? [Any])?.count ?? 1 < 2 }
+                               .map { "\($0["author_name"] as? String ?? "?"): \($0["title"] as? String ?? "")" })
     }
 
     static func github(_ data: Data) throws -> RequestDiff {
@@ -84,7 +88,12 @@ struct RequestDiff {
                         patch: patch, patchIsTruncated: truncated)
         }
         return RequestDiff(files: files, aheadCommits: root["ahead_by"] as? Int ?? 0,
-                           incomplete: changed.count >= 300, webURL: root["html_url"] as? String)
+                           incomplete: changed.count >= 300, webURL: root["html_url"] as? String,
+                           commits: (root["commits"] as? [[String: Any]] ?? []).filter { ($0["parents"] as? [Any])?.count ?? 1 < 2 }.map {
+                               let c = $0["commit"] as? [String: Any]
+                               let title = (c?["message"] as? String ?? "").components(separatedBy: "\n").first ?? ""
+                               return "\((c?["author"] as? [String: Any])?["name"] as? String ?? "?"): \(title)"
+                           })
     }
 }
 

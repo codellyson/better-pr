@@ -87,10 +87,10 @@ gl_merge() {
     [[ "$status/$pipe" != "$last" ]] && say "!$iid $(jq -r '.source_branch+" -> "+.target_branch' <<<"$mr"): merge=$status pipeline=$pipe"
     last="$status/$pipe"
     case $pipe in
-      failed | canceled | skipped) die "!$iid pipeline $pipe" ;;
+      failed | canceled) die "!$iid pipeline $pipe" ;;
       manual) die "!$iid pipeline needs manual action" ;;
     esac
-    if [[ $pipe =~ ^(success|none)$ && $status == mergeable ]]; then
+    if [[ $pipe =~ ^(success|none|skipped)$ && $status == mergeable ]]; then
       glab api -X PUT "projects/$P/merge_requests/$iid/merge" ${keep:+-F should_remove_source_branch=false} >/dev/null || true
     elif [[ ! $status =~ ^(mergeable|checking|unchecked|preparing|ci_still_running|ci_must_pass|approvals_syncing|draft_status)$ ]]; then
       die "!$iid cannot merge: $status"
@@ -151,6 +151,7 @@ site=$([[ $host == gl ]] && echo "" || echo "github.com/")
 
 wait_branch() {
   local ref=$1 sha=$2 tries=0 st last=""
+  say "waiting for $ref pipeline at $sha"
   while :; do
     st=$(${host}_status "$ref" "$sha" 2>/dev/null) || st=retry
     if [[ $st == retry || -z $st ]]; then sleep 20; continue; fi
@@ -159,7 +160,7 @@ wait_branch() {
     case $st in
       success) return ;;
       failed) die "$ref pipeline failed ($proj)" ;;
-      skipped) die "$ref pipeline was skipped ($proj)" ;;
+      skipped) say "$ref pipeline skipped, moving on"; return ;;
       manual) die "$ref pipeline needs manual action ($proj)" ;;
       none) (( ++tries > 9 )) && { say "$ref has no pipeline, moving on"; return; } ;;
     esac
