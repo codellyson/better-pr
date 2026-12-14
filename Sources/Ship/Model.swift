@@ -37,6 +37,9 @@ struct Run: Identifiable, Equatable {
     var riders: [String] = []
     var lines: [String] = []
     var pid: Int32?
+    /// Commit each branch's pipeline was awaited at, and the dev → prod request a promotion merges.
+    var shas: [String: String] = [:]
+    var promoIID: String?
 
     var prodBranch = "prd"
 
@@ -154,7 +157,7 @@ enum RunLog {
     }
 
     static func parse(_ url: URL) -> Run? {
-        guard let start = stamp.date(from: url.deletingPathExtension().lastPathComponent),
+        guard let start = stamp.date(from: String(url.deletingPathExtension().lastPathComponent.prefix(15))),
               let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
         var run = Run(id: url.path, log: url, started: start)
         run.lines = text.split(separator: "\n").map(String.init)
@@ -188,10 +191,13 @@ enum RunLog {
                     run.done[.prd] = t
                     run.prodBranch = String(m.1)
                 }
-            } else if let m = msg.firstMatch(of: #/^(\S+) (pipeline: (success|skipped|manual)|has no pipeline)/#) {
+            } else if let m = msg.firstMatch(of: #/^(\S+) pipeline: success$/#) {
                 run.done[m.1 == "dev" ? .devCI : .prdCI] = t
-            } else if let m = msg.firstMatch(of: #/^dev -> (\S+) is/#) {
+            } else if let m = msg.firstMatch(of: #/^waiting for (\S+) pipeline at ([0-9a-f]+)$/#) {
+                run.shas[String(m.1)] = String(m.2)
+            } else if let m = msg.firstMatch(of: #/^dev -> (\S+) is [!#]?(\d*)/#) {
                 run.prodBranch = String(m.1)
+                if !m.2.isEmpty { run.promoIID = String(m.2) }
             } else if msg.hasPrefix("LIVE:") {
                 run.done[.live] = t
                 run.outcome = .live
@@ -267,7 +273,7 @@ struct OpenMR: Identifiable, Hashable {
     var repo: String { project.split(separator: "/").last.map(String.init) ?? project }
     var mark: String { isGitHub ? "#" : "!" }
     var status: (text: String, tone: Tone) { (statusText, tone) }
-    var canShip: Bool { statusText != "Conflict" }
+    var canShip: Bool { statusText != "Conflict" && statusText != "Draft" }
 
     var isStale: Bool { (created.map { Date().timeIntervalSince($0) } ?? 0) > 14 * 86_400 }
 
@@ -483,7 +489,7 @@ enum GitHub {
         case "DIRTY": return ("Conflict", .bad)
         case "BEHIND": return ("Needs update", .bad)
         case "BLOCKED": return checks == "PENDING" || checks == "EXPECTED" ? ("Pipeline running", .busy) : ("Needs approval", .busy)
-        case "CLEAN", "HAS_HOOKS", "UNSTABLE": return checks == "PENDING" ? ("Pipeline running", .busy) : ("Ready", .good)
+        case "CLEAN", "HAS_HOOKS", "UNSTABLE": return checks == "PENDING" || checks == "EXPECTED" ? ("Pipeline running", .busy) : ("Ready", .good)
         default: return ("Checking", .busy)
         }
     }
@@ -545,8 +551,9 @@ enum Shell {
             p.standardOutput = out
             p.standardError = err
             try p.run()
+            let errReader = Task.detached { err.fileHandleForReading.readDataToEndOfFile() }
             let data = out.fileHandleForReading.readDataToEndOfFile()
-            let errData = err.fileHandleForReading.readDataToEndOfFile()
+            let errData = await errReader.value
             p.waitUntilExit()
             guard p.terminationStatus == 0 else {
                 throw Failure(message: String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
@@ -577,6 +584,10 @@ final class Store: ObservableObject {
     @Published var destChoice: [String: String] = [:]
     @Published var startingShips: [String: Date] = [:]
     @Published var detailErrors: [String: String] = [:]
+    @Published var activity: [PeerEvent] = []
+    @Published var activityLoaded: Date?
+    @Published var loadingActivity = false
+    @Published var activityError: String?
     @Published var gitlabGroups: [String] { didSet { UserDefaults.standard.set(gitlabGroups, forKey: "gitlabGroups") } }
     @Published var githubOwners: [String] { didSet { UserDefaults.standard.set(githubOwners, forKey: "githubOwners") } }
     var openMain: (() -> Void)?
@@ -637,13 +648,25 @@ final class Store: ObservableObject {
         await reloadMRs()
         await reloadRepos()
         branches = [:]
+        if activityLoaded != nil { await reloadActivity() }
     }
 
     func reloadRepos() async {
         var found: [Repo] = []
-        if me(.gitlab) != nil, let r = try? await GitLab.repos(groups: gitlabGroups) { found += r }
-        if me(.github) != nil, let r = try? await GitHub.repos(owners: watchedGitHubOwners) { found += r }
-        repos = found + repos.filter { offlineHosts.contains($0.host) }
+        var failed = Set<Host>()
+        var errors: [String] = []
+        for host in Host.allCases where me(host) != nil {
+            do {
+                found += try await host == .gitlab
+                    ? GitLab.repos(groups: gitlabGroups)
+                    : GitHub.repos(owners: watchedGitHubOwners)
+            } catch {
+                failed.insert(host)
+                errors.append("Couldn't refresh \(host.name) repositories: \(error.localizedDescription)")
+            }
+        }
+        repos = found + repos.filter { failed.contains($0.host) || offlineHosts.contains($0.host) }
+        if !errors.isEmpty { notice = errors.joined(separator: "  ") }
     }
 
     func loadBranches(_ repo: Repo) async {
@@ -656,17 +679,36 @@ final class Store: ObservableObject {
         }
     }
 
-    func openRequest(_ repo: Repo, _ branch: Branch, thenShip: Bool) async {
-        notice = "Opening a merge request for \(branch.name)…"
+    func preferredRequestTarget(for repo: Repo) async -> String {
         do {
-            let url = try await repo.host == .gitlab ? GitLab.open(repo, branch) : GitHub.open(repo, branch)
-            notice = "Opened \(url)"
-            branches[repo.project]?.removeAll { $0.name == branch.name }
-            if thenShip { ship(url) }
-            await reloadMRs()
+            if repo.host == .gitlab {
+                let p = repo.project.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? repo.project
+                _ = try await Shell.run("glab", ["api", "projects/\(p)/repository/branches/dev"])
+            } else {
+                _ = try await Shell.run("gh", ["api", "repos/\(repo.path)/branches/dev"])
+            }
+            return "dev"
         } catch {
-            notice = "Couldn't open a merge request: \(error.localizedDescription)"
+            return repo.defaultBranch
         }
+    }
+
+    func previewRequest(_ repo: Repo, source: String, target: String) async throws -> RequestDiff {
+        try await repo.host == .gitlab
+            ? GitLab.compare(repo, source: source, target: target)
+            : GitHub.compare(repo, source: source, target: target)
+    }
+
+    func createRequest(_ repo: Repo, source: String, target: String, title: String) async throws -> String {
+        if mrs.contains(where: { $0.project == repo.project && $0.source == source && $0.target == target }) {
+            throw Shell.Failure(message: "A request from \(source) to \(target) is already open. Refresh the list to view it.")
+        }
+        let url = try await repo.host == .gitlab
+            ? GitLab.open(repo, source: source, target: target, title: title)
+            : GitHub.open(repo, source: source, target: target, title: title)
+        branches[repo.project]?.removeAll { $0.name == source }
+        Task { await reloadMRs() }
+        return url
     }
 
     func loadDetail(_ mr: OpenMR) async {

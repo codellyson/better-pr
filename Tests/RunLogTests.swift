@@ -41,6 +41,20 @@ final class RunLogTests: XCTestCase {
         XCTAssertEqual(run.webURL?.absoluteString, "https://github.com/acme/web/pull/12")
     }
 
+    @MainActor func testRunsStartedInSameSecondKeepSeparateLogs() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        for (pid, title) in [(100, "first"), (101, "second")] {
+            let url = directory.appendingPathComponent("20261022-182840-\(pid).log")
+            try "[18:28:40] shipping acme/api !\(pid): \(title)\n[18:28:41] on dev\n"
+                .write(to: url, atomically: true, encoding: .utf8)
+        }
+        let runs = RunLog.loadAll(in: directory)
+        XCTAssertEqual(runs.count, 2)
+        XCTAssertEqual(Set(runs.map(\.title)), ["first", "second"])
+    }
+
     func testFailedRunStopsAtCurrentStation() throws {
         let run = try XCTUnwrap(RunLog.parse(write("""
         [18:28:41] shipping g/repo !1: t
@@ -48,6 +62,18 @@ final class RunLogTests: XCTestCase {
         [18:35:00] FAILED: dev pipeline failed (g/repo)
         """)))
         XCTAssertEqual(run.outcome, .stopped("dev pipeline failed (g/repo)"))
+        XCTAssertEqual(run.current, .devCI)
+    }
+
+    func testManualPipelineDoesNotCountAsPassed() throws {
+        let run = try XCTUnwrap(RunLog.parse(write("""
+        [18:28:41] shipping g/repo !1: t
+        [18:29:06] merged into dev
+        [18:35:00] dev pipeline: manual
+        [18:35:01] FAILED: dev pipeline needs manual action (g/repo)
+        """)))
+        XCTAssertNil(run.done[.devCI])
+        XCTAssertFalse(run.finishedOK)
         XCTAssertEqual(run.current, .devCI)
     }
 

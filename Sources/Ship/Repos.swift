@@ -21,6 +21,82 @@ struct Branch: Identifiable, Hashable {
     var id: String { name }
 }
 
+struct RequestDiff {
+    struct File: Identifiable {
+        let path: String
+        let change: String
+        let additions: Int
+        let deletions: Int
+        let patch: String?
+        let patchIsTruncated: Bool
+        var id: String { path }
+    }
+
+    let files: [File]
+    let aheadCommits: Int
+    let incomplete: Bool
+    let webURL: String?
+    /// "author: title" for each non-merge commit the target would gain.
+    var commits: [String] = []
+    var additions: Int { files.reduce(0) { $0 + $1.additions } }
+    var deletions: Int { files.reduce(0) { $0 + $1.deletions } }
+
+    private static func limitedPatch(_ patch: String?) -> (String?, Bool) {
+        guard let patch, !patch.isEmpty else { return (nil, false) }
+        let limit = 12_000
+        return patch.count > limit ? (String(patch.prefix(limit)), true) : (patch, false)
+    }
+
+    static func gitlab(_ data: Data) throws -> RequestDiff {
+        guard let root = try json(data) as? [String: Any], let diffs = root["diffs"] as? [[String: Any]] else {
+            throw Shell.Failure(message: "GitLab returned an invalid comparison")
+        }
+        let files = diffs.map { item -> File in
+            let raw = item["diff"] as? String
+            let (patch, truncated) = limitedPatch(raw)
+            var additions = 0, deletions = 0
+            for line in (raw ?? "").split(separator: "\n", omittingEmptySubsequences: true) {
+                if line.hasPrefix("+") && !line.hasPrefix("+++") { additions += 1 }
+                if line.hasPrefix("-") && !line.hasPrefix("---") { deletions += 1 }
+            }
+            let change = item["new_file"] as? Bool == true ? "added"
+                : item["deleted_file"] as? Bool == true ? "deleted"
+                : item["renamed_file"] as? Bool == true ? "renamed" : "modified"
+            return File(path: item["new_path"] as? String ?? item["old_path"] as? String ?? "File",
+                        change: change, additions: additions, deletions: deletions,
+                        patch: patch, patchIsTruncated: truncated)
+        }
+        let incomplete = root["compare_timeout"] as? Bool == true || diffs.contains {
+            $0["collapsed"] as? Bool == true || $0["too_large"] as? Bool == true
+        }
+        return RequestDiff(files: files, aheadCommits: (root["commits"] as? [Any])?.count ?? 0,
+                           incomplete: incomplete, webURL: root["web_url"] as? String,
+                           commits: (root["commits"] as? [[String: Any]] ?? []).filter { ($0["parent_ids"] as? [Any])?.count ?? 1 < 2 }
+                               .map { "\($0["author_name"] as? String ?? "?"): \($0["title"] as? String ?? "")" })
+    }
+
+    static func github(_ data: Data) throws -> RequestDiff {
+        guard let root = try json(data) as? [String: Any], let changed = root["files"] as? [[String: Any]] else {
+            throw Shell.Failure(message: "GitHub returned an invalid comparison")
+        }
+        let files = changed.map { item -> File in
+            let (patch, truncated) = limitedPatch(item["patch"] as? String)
+            return File(path: item["filename"] as? String ?? "File",
+                        change: item["status"] as? String ?? "modified",
+                        additions: item["additions"] as? Int ?? 0,
+                        deletions: item["deletions"] as? Int ?? 0,
+                        patch: patch, patchIsTruncated: truncated)
+        }
+        return RequestDiff(files: files, aheadCommits: root["ahead_by"] as? Int ?? 0,
+                           incomplete: changed.count >= 300, webURL: root["html_url"] as? String,
+                           commits: (root["commits"] as? [[String: Any]] ?? []).filter { ($0["parents"] as? [Any])?.count ?? 1 < 2 }.map {
+                               let c = $0["commit"] as? [String: Any]
+                               let title = (c?["message"] as? String ?? "").components(separatedBy: "\n").first ?? ""
+                               return "\((c?["author"] as? [String: Any])?["name"] as? String ?? "?"): \(title)"
+                           })
+    }
+}
+
 private let iso: ISO8601DateFormatter = {
     let f = ISO8601DateFormatter()
     f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -38,6 +114,14 @@ private let recent: TimeInterval = 21 * 86_400
 private func json(_ data: Data) throws -> Any { try JSONSerialization.jsonObject(with: data) }
 
 extension GitLab {
+    static func compare(_ repo: Repo, source: String, target: String) async throws -> RequestDiff {
+        let p = repo.project.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? repo.project
+        let from = target.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? target
+        let to = source.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? source
+        let data = try await Shell.run("glab", ["api", "projects/\(p)/repository/compare?from=\(from)&to=\(to)"])
+        return try RequestDiff.gitlab(data)
+    }
+
     static func repos(groups: [String]) async throws -> [Repo] {
         let since = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-90 * 86_400))
         var all: [Repo] = []
@@ -66,18 +150,24 @@ extension GitLab {
         }
     }
 
-    static func open(_ repo: Repo, _ branch: Branch) async throws -> String {
+    static func open(_ repo: Repo, source: String, target: String, title: String) async throws -> String {
         let p = repo.project.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? repo.project
-        let hasDev = (try? await Shell.run("glab", ["api", "projects/\(p)/repository/branches/dev"])) != nil
         let data = try await Shell.run("glab", ["api", "-X", "POST", "projects/\(p)/merge_requests",
-                                                "-f", "source_branch=\(branch.name)", "-f", "target_branch=\(hasDev ? "dev" : repo.defaultBranch)",
-                                                "-f", "title=\(branch.title.isEmpty ? branch.name : branch.title)", "-F", "remove_source_branch=true"])
+                                                "-f", "source_branch=\(source)", "-f", "target_branch=\(target)",
+                                                "-f", "title=\(title)"])
         guard let url = (try json(data) as? [String: Any])?["web_url"] as? String else { throw Shell.Failure(message: "GitLab didn't return the new MR") }
         return url
     }
 }
 
 extension GitHub {
+    static func compare(_ repo: Repo, source: String, target: String) async throws -> RequestDiff {
+        let from = target.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? target
+        let to = source.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? source
+        let data = try await Shell.run("gh", ["api", "repos/\(repo.path)/compare/\(from)...\(to)?per_page=100"])
+        return try RequestDiff.github(data)
+    }
+
     static func repos(owners: [String]) async throws -> [Repo] {
         var seen = Set<String>()
         var all: [Repo] = []
@@ -133,10 +223,11 @@ extension GitHub {
         }
     }
 
-    static func open(_ repo: Repo, _ branch: Branch) async throws -> String {
-        let hasDev = (try? await Shell.run("gh", ["api", "repos/\(repo.path)/branches/dev"])) != nil
-        let out = try await Shell.run("gh", ["pr", "create", "-R", repo.path, "--head", branch.name, "--base", hasDev ? "dev" : repo.defaultBranch,
-                                              "--title", branch.title.isEmpty ? branch.name : branch.title, "--body", ""])
-        return String(decoding: out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n").last ?? ""
+    static func open(_ repo: Repo, source: String, target: String, title: String) async throws -> String {
+        let out = try await Shell.run("gh", ["pr", "create", "-R", repo.path, "--head", source, "--base", target,
+                                              "--title", title, "--body", ""])
+        let url = String(decoding: out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n").last ?? ""
+        guard url.hasPrefix("https://github.com/") else { throw Shell.Failure(message: "GitHub didn't return the new PR link") }
+        return url
     }
 }
