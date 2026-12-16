@@ -4,14 +4,14 @@ import { openDatabase, createRun } from '../src/db.js';
 import { tokenCipher } from '../src/security.js';
 import { makeEngine } from '../src/engine.js';
 
-test('production run records the verified merge as the new expected dev head', async () => {
+test('production run merges the way the repository allows, and records it as the new expected dev head', async () => {
   const db = openDatabase(':memory:');
   const cipher = tokenCipher('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=');
   db.prepare('INSERT INTO members VALUES(?,?,?)').run('person','Ada',Date.now());
   db.prepare('INSERT INTO identities VALUES(?,?,?,?,?,?,?)').run('github','123','person','ada',cipher.encrypt('test-token'),null,null);
   const run = createRun(db, { provider:'github',repo:'team/app',number:12,destination:'prod',
     target:'dev',source:'feature',title:'Fix cart',requestURL:'https://github.com/team/app/pull/12',
-    memberId:'person',headSHA:'head1',devSHA:'dev0',prodSHA:'prod0' });
+    memberId:'person',headSHA:'head1',devSHA:'dev0',prodSHA:'prod0',promoteTo:'prd' });
   let dev = 'dev0';
   const original = globalThis.fetch;
   globalThis.fetch = async (input, options = {}) => {
@@ -22,7 +22,8 @@ test('production run records the verified merge as the new expected dev head', a
     else if (/\/commits\/(head1|merge1)\/check-runs$/.test(path)) data = { check_runs:[] };
     else if (path.endsWith('/branches/dev')) data = { commit:{sha:dev} };
     else if (path.endsWith('/branches/prd')) data = { commit:{sha:'prod0'} };
-    else if (path === '/repos/team/app/pulls/12/merge' && options.method === 'PUT') { dev='merge1'; data={merged:true,sha:'merge1'}; }
+    else if (path === '/repos/team/app') data = { allow_merge_commit:false,allow_squash_merge:true };
+    else if (path === '/repos/team/app/pulls/12/merge' && options.method === 'PUT') { assert.equal(JSON.parse(options.body).merge_method,'squash'); dev='merge1'; data={merged:true,sha:'merge1'}; }
     else if (path === '/repos/team/app/pulls' && options.method !== 'POST') data=[];
     else if (path === '/repos/team/app/pulls' && options.method === 'POST') {
       const input = JSON.parse(options.body);

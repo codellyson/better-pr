@@ -18,7 +18,7 @@ const MERGE_STATUS: Record<string, string> = {
   blocked: 'A review or a required check is missing.',
 }
 
-/** What stands between this request and dev, in one line. The server checks all of it again before merging. */
+/** What stands between this request and its target branch, in one line. The server checks all of it again before merging. */
 export function verdictOf(status: RequestStatus): Verdict {
   const provider = PROVIDER_NAME[status.provider]
   const no = (text: string, tone: Verdict['tone'] = 'bad') => ({ tone, text, canShip: false })
@@ -28,8 +28,6 @@ export function verdictOf(status: RequestStatus): Verdict {
     return no('Closed without merging', 'muted')
   if (status.draft)
     return no(`Draft. Mark it ready on ${provider} first.`, 'muted')
-  if (status.target !== 'dev')
-    return no(`Targets ${status.target}. better-pr ships requests into dev.`, 'muted')
   if (status.checks.state === 'failed')
     return no('Checks failed. Push a fix to ship this.')
   if (status.checks.state === 'manual')

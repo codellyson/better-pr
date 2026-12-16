@@ -64,7 +64,7 @@ describe('verdict', () => {
     ['ready', {}, true],
     ['still running', { mergeable: null, checks: { state: 'pending', entries: [] } }, true],
     ['draft', { draft: true }, false],
-    ['not aimed at dev', { target: 'prd' }, false],
+    ['aimed at main', { target: 'main' }, true],
     ['conflict', { mergeable: false, mergeStatus: 'conflict' }, false],
     ['failed checks', { checks: { state: 'failed', entries: [] } }, false],
     ['merged', { merged: true }, false],
@@ -74,4 +74,5 @@ describe('verdict', () => {
 it('shows a failed run stopped where it was, not back at the start', () => {
   const run = { state: 'failed', destination: 'dev', target: 'dev', events: ['waiting_source', 'merging_target', 'waiting_target', 'failed'].map(state => ({ at: 0, state, message: '' })) } as Run
   expect(stationsOf(run).map(station => station.state)).toEqual(['passed', 'passed', 'stopped'])
+  expect(stationsOf({ ...run, destination: 'prod', target: 'main', promote_to: 'release' }).map(station => station.label)).toEqual(['Checks', 'main', 'main checks', 'release', 'release checks'])
 })

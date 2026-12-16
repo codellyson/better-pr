@@ -40,7 +40,7 @@ const STEP: Record<string, number> = {
 
 /** A run as stations on a line: where it has been, where it is, and where it stopped. */
 export function stationsOf(run: Run): Station[] {
-  const labels = ['Checks', run.target, `${run.target} checks`, ...(run.destination === 'prod' ? ['Production', 'Live checks'] : [])]
+  const labels = ['Checks', run.target, `${run.target} checks`, ...(run.destination === 'prod' ? [run.promote_to!, `${run.promote_to} checks`] : [])]
   // An ended run's own state says nothing about position; the last step it logged does.
   const last = run.events.map(event => STEP[event.state]).filter(step => step !== undefined).at(-1) ?? 0
   return labels.map((label, i) => ({

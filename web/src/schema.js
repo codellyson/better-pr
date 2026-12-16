@@ -24,6 +24,7 @@ const SCHEMA = `
       member_id TEXT NOT NULL REFERENCES members(id), provider TEXT NOT NULL CHECK(provider IN ('github','gitlab')),
       path TEXT NOT NULL, PRIMARY KEY(member_id, provider, path)
     );
+    -- expected_dev_sha and expected_prod_sha are the heads of target and promote_to, whatever those are called.
     CREATE TABLE IF NOT EXISTS runs (
       id TEXT PRIMARY KEY, provider TEXT NOT NULL, repo TEXT NOT NULL, number INTEGER NOT NULL,
       destination TEXT NOT NULL, target TEXT NOT NULL, source TEXT NOT NULL,
@@ -32,7 +33,7 @@ const SCHEMA = `
       expected_prod_sha TEXT, merged_sha TEXT, promotion_number INTEGER, promotion_sha TEXT,
       no_ci_since INTEGER, stop_requested INTEGER NOT NULL DEFAULT 0,
       next_check_at INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-      error TEXT
+      error TEXT, promote_to TEXT
     );
     CREATE UNIQUE INDEX IF NOT EXISTS one_active_run ON runs(provider, repo, number)
       WHERE state NOT IN ('done','failed','stopped','needs_confirmation');
@@ -57,6 +58,11 @@ export function migrate(db) {
   if (columns('watches').length) {
     db.exec('INSERT OR IGNORE INTO follows SELECT m.id, w.provider, w.path FROM watches w CROSS JOIN members m');
     db.exec('DROP TABLE watches');
+  }
+  // Runs from when the second branch could only be prd.
+  if (!columns('runs').includes('promote_to')) {
+    db.exec('ALTER TABLE runs ADD COLUMN promote_to TEXT');
+    db.exec("UPDATE runs SET promote_to='prd' WHERE destination='prod'");
   }
   if (columns('members').includes('role')) db.exec('ALTER TABLE members DROP COLUMN role');
 }

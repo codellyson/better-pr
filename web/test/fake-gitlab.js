@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 const sha = n => String(n).repeat(40).slice(0, 40);
 
 // A GitLab that keeps just enough state to sign in, review one request, merge it and run pipelines.
-// `request` overrides the default request: { title, description, files, commits }.
+// `request` overrides the default request: { title, description, target, files, commits }.
 // `access` is each person's GitLab role on team/app: 30 may merge, 20 may read, 0 is a stranger.
 export const PEOPLE = [{ id: 7, username: 'ada', name: 'Ada', access: 30 }, { id: 8, username: 'sam', name: 'Sam', access: 30 },
   { id: 9, username: 'zoe', name: 'Zoe', access: 0 }];
@@ -13,7 +13,7 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
   const user = PEOPLE[0];
   const state = {
     person: user, people: structuredClone(PEOPLE), sessions: new Map(), refreshes: 0,
-    merged: false, branches: { dev: sha('d'), prd: sha('e') }, pipelines: { [sha('a')]: -Infinity, [sha('d')]: -Infinity },
+    merged: false, branches: { dev: sha('d'), prd: sha('e'), main: sha('d'), 'release/1.0': sha('e') }, pipelines: { [sha('a')]: -Infinity, [sha('d')]: -Infinity },
     head: sha('a'), tokens: 0, mergeStatus: 'mergeable',
     files: request.files || [
       { old_path: 'src/cart.js', new_path: 'src/cart.js', diff: '@@ -1,2 +1,2 @@\n const a = 1;\n-const b = 2;\n+const b = 3;\n' },
@@ -22,7 +22,7 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
       { old_path: 'package-lock.json', new_path: 'package-lock.json', diff: '', too_large: true },
     ],
   };
-  const codes = new Map();
+  const target = request.target || 'dev', codes = new Map();
   // Like GitLab: each refresh token works once, and using it again is refused.
   const grant = person => {
     const n = ++state.tokens;
@@ -30,15 +30,15 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
     return { access_token: `token-${n}`, refresh_token: `refresh-${n}`, expires_in: 7200 };
   };
   const row = () => ({ iid: 12, title: request.title || 'Fix cart totals', description: request.description ?? 'Totals ignored the discount.',
-    web_url: `${url}/team/app/-/merge_requests/12`, source_branch: 'fix/cart', target_branch: 'dev', sha: state.head,
+    web_url: `${url}/team/app/-/merge_requests/12`, source_branch: 'fix/cart', target_branch: target, sha: state.head,
     diff_refs: { base_sha: sha('b'), head_sha: state.head, start_sha: sha('d') }, draft: false,
     author: { username: user.username, avatar_url: null }, created_at: '2026-12-15T09:00:00Z', updated_at: '2026-12-16T09:00:00Z',
     state: state.merged ? 'merged' : 'opened', detailed_merge_status: state.merged ? 'not_open' : state.mergeStatus,
     merge_commit_sha: state.merged ? sha('c') : null, squash_commit_sha: null });
 
-  // The dev -> prd request better-pr opens for a production run.
-  const promotionRow = () => ({ ...row(), iid: 13, title: state.promotion.title, web_url: `${url}/team/app/-/merge_requests/13`, source_branch: 'dev', target_branch: 'prd',
-    sha: state.branches.dev, state: state.promotion.merged ? 'merged' : 'opened', detailed_merge_status: state.promotion.merged ? 'not_open' : 'mergeable',
+  // The request better-pr opens from the target into a second branch.
+  const promotionRow = () => ({ ...row(), iid: 13, title: state.promotion.title, web_url: `${url}/team/app/-/merge_requests/13`, source_branch: state.promotion.from, target_branch: state.promotion.to,
+    sha: state.branches[state.promotion.from], state: state.promotion.merged ? 'merged' : 'opened', detailed_merge_status: state.promotion.merged ? 'not_open' : 'mergeable',
     merge_commit_sha: state.promotion.merged ? sha('9') : null });
 
   const server = createServer(async (req, res) => {
@@ -84,12 +84,12 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
     if (path.includes('team%2Fapp') && !me.access) return send({ message: '404 Project Not Found' }, 404);
     if (api === '/projects') return send(!me.access ? [] : [{ path_with_namespace: 'team/app', visibility: 'private', last_activity_at: '2026-12-16T09:00:00Z' }]);
     if (api === '/projects/team%2Fapp') return send({ id: 1, permissions: { project_access: null, group_access: { access_level: me.access } } });
-    if (api === mr && req.method === 'POST') { state.promotion = { title: JSON.parse(body).title, merged: false }; return send(promotionRow(), 201); }
+    if (api === mr && req.method === 'POST') { const input = JSON.parse(body); state.promotion = { title: input.title, from: input.source_branch, to: input.target_branch, merged: false }; return send(promotionRow(), 201); }
     if (api === mr) return send([row(), ...(state.promotion ? [promotionRow()] : [])].filter(r => r.state === 'opened'));
     if (api === `${mr}/13` && state.promotion) return send(promotionRow());
     if (api === `${mr}/13/merge` && req.method === 'PUT' && state.promotion) {
-      if (JSON.parse(body).sha !== state.branches.dev) return send({ message: 'SHA does not match HEAD of source branch' }, 409);
-      state.promotion.merged = true; state.branches.prd = sha('9'); state.pipelines[sha('9')] = Date.now();
+      if (JSON.parse(body).sha !== state.branches[state.promotion.from]) return send({ message: 'SHA does not match HEAD of source branch' }, 409);
+      state.promotion.merged = true; state.branches[state.promotion.to] = sha('9'); state.pipelines[sha('9')] = Date.now();
       return send(promotionRow());
     }
     if (api === `${mr}/12`) return send(row());
@@ -97,16 +97,17 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
     if (api === `${mr}/12/commits`) return paged(request.commits || [{ id: state.head, title: 'Fix totals', message: 'Fix totals\n', author_name: 'Ada', created_at: '2026-12-15T09:00:00Z' }]);
     if (api === `${mr}/12/merge` && req.method === 'PUT') {
       if (JSON.parse(body).sha !== state.head) return send({ message: 'SHA does not match HEAD of source branch' }, 409);
-      state.merged = true; state.branches.dev = sha('c'); state.pipelines[sha('c')] = Date.now();
+      state.merged = true; state.branches[target] = sha('c'); state.pipelines[sha('c')] = Date.now();
       return send(row());
     }
-    const branch = api.match(/^\/projects\/team%2Fapp\/repository\/branches\/(\w+)$/);
-    if (branch && state.branches[branch[1]]) return send({ commit: { id: state.branches[branch[1]] } });
+    if (api === '/projects/team%2Fapp/repository/branches') return send(Object.keys(state.branches).filter(name => name.includes(at.searchParams.get('search'))).map(name => ({ name })));
+    const branch = api.match(/^\/projects\/team%2Fapp\/repository\/branches\/([^/]+)$/);
+    if (branch && state.branches[decodeURIComponent(branch[1])]) return send({ commit: { id: state.branches[decodeURIComponent(branch[1])] } });
     if (api === '/projects/team%2Fapp/pipelines') {
       const started = state.pipelines[at.searchParams.get('sha')];
       return send(started === undefined ? [] : [{ id: 900, status: Date.now() - started >= pipelineMs ? 'success' : 'running' }]);
     }
-    if (api === '/projects/team%2Fapp/repository/compare') return send({ commits: [{ id: sha('f'), title: 'Earlier change on dev' }] });
+    if (api === '/projects/team%2Fapp/repository/compare') return send({ commits: [{ id: sha('f'), title: `Earlier change on ${target}` }] });
     if (api.startsWith('/projects/team%2Fapp/repository/files/')) return send({ encoding: 'base64', content: Buffer.from('{}\n').toString('base64') });
     send({ message: '404 Not found' }, 404);
   });

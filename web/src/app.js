@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { createSession, sessionFor, createRun, transition } from './store.js';
 import { bearer, cookie, digest, randomToken, readCookie, requireSameOrigin, safeEqual, tokenCipher } from './security.js';
 import { saveAccount } from './accounts.js';
-import { accessTo, api, branchSHA, checks, compareBranches, exchangeCode, getFile, getRequest, getReview, listRepositories, listRequests, oauthURL, PROVIDER_NAME, providerUser } from './providers.js';
+import { accessTo, api, branchSHA, checks, compareBranches, exchangeCode, getFile, getRequest, getReview, listRepositories, listRequests, oauthURL, PROVIDER_NAME, providerUser, searchBranches } from './providers.js';
 import { makeEngine } from './engine.js';
 import { deliveryId, verifyWebhook } from './webhooks.js';
 
@@ -57,6 +57,11 @@ function requireRepo(provider, repo) {
   const parts = String(repo || '').split('/');
   if (!['github','gitlab'].includes(provider) || parts.length < 2 || (provider === 'github' && parts.length > 2)
     || parts.some(part => !/^[\w.-]+$/.test(part) || /^\.+$/.test(part))) throw problem('Repository not found', 404);
+}
+function secondBranch(name, target) {
+  if (typeof name !== 'string' || !name || name.startsWith('.') || name.includes('..')) throw problem('Choose a branch');
+  if (name === target) throw problem(`Choose a branch other than ${target}`);
+  return name;
 }
 function configured(provider) {
   if (!['github','gitlab'].includes(provider) || !config[provider].clientId || !config[provider].clientSecret)
@@ -248,21 +253,26 @@ async function route(req, res) {
     if (!file || file.split('/').some(part => part === '..' || part === '.') || !/^[0-9a-f]{40,64}$/.test(ref)) throw problem('Invalid file');
     return send(res, 200, { content: await getFile(ctx, user.id, provider, repo, file, ref) });
   }
+  if (path === '/api/branches' && req.method === 'GET') {
+    const provider = url.searchParams.get('provider'), repo = url.searchParams.get('repo');
+    requireRepo(provider, repo);
+    return send(res, 200, { items: await searchBranches(ctx, user.id, provider, repo, (url.searchParams.get('search') || '').slice(0, 200)) });
+  }
   if (path === '/api/preview' && req.method === 'GET') {
     const provider = url.searchParams.get('provider'), repo = url.searchParams.get('repo'), number = Number(url.searchParams.get('number'));
     requireRepo(provider, repo);
     const item = await getRequest(ctx, user.id, provider, repo, number);
-    if (item.target !== 'dev') throw problem('Production promotion requires a request targeting dev');
-    const [devSHA, prodSHA] = await Promise.all(['dev','prd'].map(b => branchSHA(ctx, user.id, provider, repo, b)));
-    const comparison = await compareBranches(ctx, user.id, provider, repo, 'prd', 'dev');
+    const to = secondBranch(url.searchParams.get('to'), item.target);
+    const [devSHA, prodSHA] = await Promise.all([item.target, to].map(b => branchSHA(ctx, user.id, provider, repo, b)));
+    const comparison = await compareBranches(ctx, user.id, provider, repo, to, item.target);
     return send(res, 200, { devSHA, prodSHA, ridingCommits: comparison.commits, aheadBy: comparison.aheadBy, verifiedAt: Date.now() });
   }
   const runPreview = path.match(/^\/api\/runs\/([a-f\d-]+)\/preview$/);
   if (runPreview && req.method === 'GET') {
     const run = await managedRun(user, runPreview[1]);
-    if (run.destination !== 'prod' || !run.merged_sha) throw problem('Production preview is unavailable for this run', 404);
-    const [devSHA, prodSHA] = await Promise.all(['dev','prd'].map(b => branchSHA(ctx, user.id, run.provider, run.repo, b)));
-    const comparison = await compareBranches(ctx, user.id, run.provider, run.repo, 'prd', 'dev');
+    if (run.destination !== 'prod' || !run.merged_sha) throw problem('This run has no second branch to preview', 404);
+    const [devSHA, prodSHA] = await Promise.all([run.target, run.promote_to].map(b => branchSHA(ctx, user.id, run.provider, run.repo, b)));
+    const comparison = await compareBranches(ctx, user.id, run.provider, run.repo, run.promote_to, run.target);
     return send(res, 200, { devSHA, prodSHA, ridingCommits: comparison.commits, aheadBy: comparison.aheadBy, verifiedAt: Date.now() });
   }
   if (path === '/api/runs' && req.method === 'GET') {
@@ -286,17 +296,17 @@ async function route(req, res) {
     if (!Number.isSafeInteger(number) || number <= 0 || !['dev','prod'].includes(input.destination)) throw problem('Invalid ship request');
     const item = await getRequest(ctx, user.id, provider, repo, number);
     if (item.state !== 'open' && item.state !== 'opened') throw problem('The request is no longer open', 409);
-    if (item.target !== 'dev') throw problem('This release ships requests targeting dev', 409);
     if (input.headSHA && input.headSHA !== item.headSHA) throw problem('New commits arrived since you opened this. Refresh and review them first.', 409);
     if (item.draft || item.mergeable === false) throw problem('This request is not mergeable yet', 409);
-    let devSHA = null, prodSHA = null;
+    let devSHA = null, prodSHA = null, promoteTo = null;
     if (input.destination === 'prod') {
-      if (input.confirmProduction !== true) throw problem('Confirm the production preview before shipping', 409);
-      [devSHA, prodSHA] = await Promise.all(['dev','prd'].map(b => branchSHA(ctx, user.id, provider, repo, b)));
-      if (input.devSHA !== devSHA || input.prodSHA !== prodSHA) throw problem('The production preview changed. Review it again.', 409);
+      if (input.confirmProduction !== true) throw problem('Review what would be merged before shipping', 409);
+      promoteTo = secondBranch(input.promoteTo, item.target);
+      [devSHA, prodSHA] = await Promise.all([item.target, promoteTo].map(b => branchSHA(ctx, user.id, provider, repo, b)));
+      if (input.devSHA !== devSHA || input.prodSHA !== prodSHA) throw problem('The branches changed since you reviewed this. Review it again.', 409);
     }
     let run;
-    try { run = createRun(db, { ...item, destination: input.destination, memberId: user.id, requestURL: item.url, devSHA, prodSHA }); }
+    try { run = createRun(db, { ...item, destination: input.destination, memberId: user.id, requestURL: item.url, devSHA, prodSHA, promoteTo }); }
     catch (error) {
       if (!String(error.message).includes('UNIQUE')) throw error;
       const active = db.prepare("SELECT id FROM runs WHERE provider=? AND repo=? AND number=? AND state NOT IN ('done','failed','stopped','needs_confirmation')")
@@ -320,25 +330,25 @@ async function route(req, res) {
     mutation(req, user);
     const run = await managedRun(user, confirmRoute[1]);
     if (!['needs_confirmation','failed'].includes(run.state) || run.destination !== 'prod' || !run.merged_sha || run.promotion_sha || run.stop_requested)
-      throw problem('This run cannot resume production promotion', 409);
+      throw problem('This run cannot continue', 409);
     if (run.started_by !== user.id) throw problem('The original shipper must reconfirm with their provider identity', 403);
     const input = JSON.parse((await bodyOf(req)).toString('utf8'));
-    const [devSHA, prodSHA] = await Promise.all(['dev','prd'].map(b => branchSHA(ctx, user.id, run.provider, run.repo, b)));
+    const [devSHA, prodSHA] = await Promise.all([run.target, run.promote_to].map(b => branchSHA(ctx, user.id, run.provider, run.repo, b)));
     if (input.devSHA !== devSHA || input.prodSHA !== prodSHA || input.confirmProduction !== true)
-      throw problem('The production preview changed. Review it again.', 409);
+      throw problem('The branches changed since you reviewed this. Review it again.', 409);
     const check = await checks(ctx, user.id, run.provider, run.repo, devSHA);
-    if (check.state !== 'passed') throw problem(`Dev checks are ${check.state}. Wait for them to pass.`, 409);
+    if (check.state !== 'passed') throw problem(`${run.target} checks are ${check.state}. Wait for them to pass.`, 409);
     let nextState = 'creating_promotion', promotionSHA = null;
     if (run.promotion_number) {
       const promotion = await getRequest(ctx, user.id, run.provider, run.repo, run.promotion_number);
       if (promotion.merged) {
         if (!promotion.mergeCommitSHA || promotion.mergeCommitSHA !== prodSHA)
-          throw problem('The promotion was merged but production has moved. Inspect it on the provider.', 409);
+          throw problem(`The request was merged but ${run.promote_to} has moved. Inspect it on the provider.`, 409);
         nextState = 'waiting_prod'; promotionSHA = prodSHA;
       } else if (promotion.state === 'open' || promotion.state === 'opened') nextState = 'waiting_promotion';
-      else throw problem('The promotion is closed. Inspect it on the provider.', 409);
+      else throw problem(`The request into ${run.promote_to} is closed. Inspect it on the provider.`, 409);
     }
-    const resumed = transition(db, run.id, nextState, 'Shipper confirmed the current dev and production heads after reconnecting or reviewing a new preview.',
+    const resumed = transition(db, run.id, nextState, `Confirmed ${run.target} and ${run.promote_to} as they are now.`,
       { expected_dev_sha: devSHA, expected_prod_sha: prodSHA, promotion_sha: promotionSHA, outcome: null, error: null, next_check_at: Date.now() });
     defer(() => engine.process(resumed).catch(console.error));
     return send(res, 202, runView(resumed));
@@ -349,7 +359,7 @@ async function route(req, res) {
     const run = await managedRun(user, recheckRoute[1]);
     if (run.state !== 'failed' || !run.merged_sha || (run.destination === 'prod' && !run.promotion_sha))
       throw problem('This run has no completed merge to recheck', 409);
-    const branch = run.destination === 'prod' ? 'prd' : run.target;
+    const branch = run.destination === 'prod' ? run.promote_to : run.target;
     const expected = run.destination === 'prod' ? run.promotion_sha : run.merged_sha;
     const actual = await branchSHA(ctx, user.id, run.provider, run.repo, branch);
     if (actual !== expected) throw problem(`${branch} moved since this run. Inspect its current state on the provider.`, 409);

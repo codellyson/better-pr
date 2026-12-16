@@ -253,6 +253,21 @@ export async function branchSHA(ctx, memberId, provider, repo, branch) {
   return row.commit.sha || row.commit.id;
 }
 
+/** Branches whose name contains the search, as many as a menu can show. */
+export async function searchBranches(ctx, memberId, provider, repo, search) {
+  if (provider === 'gitlab') {
+    const rows = await api(ctx.db, ctx.cipher, ctx.config, memberId, provider, `/projects/${enc(repo)}/repository/branches?search=${enc(search)}&per_page=50`);
+    return rows.map(x => x.name);
+  }
+  // GitHub's REST API can only match the start of a branch name.
+  const [owner, name] = repo.split('/');
+  const { data } = await api(ctx.db, ctx.cipher, ctx.config, memberId, provider, '/graphql', { method: 'POST', body: JSON.stringify({
+    query: 'query($owner:String!,$name:String!,$search:String!){repository(owner:$owner,name:$name){refs(refPrefix:"refs/heads/",query:$search,first:50){nodes{name}}}}',
+    variables: { owner, name, search } }) });
+  if (!data?.repository) throw new ProviderError('GitHub could not list the branches of this repository.', 404);
+  return data.repository.refs.nodes.map(x => x.name);
+}
+
 export async function compareBranches(ctx, memberId, provider, repo, base, head) {
   if (provider === 'github') {
     const row = await api(ctx.db, ctx.cipher, ctx.config, memberId, provider, `/repos/${repo}/compare/${enc(base)}...${enc(head)}`);
@@ -264,22 +279,28 @@ export async function compareBranches(ctx, memberId, provider, repo, base, head)
 
 export async function mergeRequest(ctx, memberId, item, sha) {
   const { provider, repo, number } = item;
-  if (provider === 'github') return api(ctx.db, ctx.cipher, ctx.config, memberId, provider,
-    `/repos/${repo}/pulls/${number}/merge`, { method: 'PUT', body: JSON.stringify({ sha, merge_method: 'merge' }) });
+  if (provider === 'github') {
+    const allowed = await api(ctx.db, ctx.cipher, ctx.config, memberId, provider, `/repos/${repo}`);
+    const method = allowed.allow_merge_commit !== false ? 'merge' : allowed.allow_squash_merge !== false ? 'squash' : 'rebase';
+    return api(ctx.db, ctx.cipher, ctx.config, memberId, provider,
+      `/repos/${repo}/pulls/${number}/merge`, { method: 'PUT', body: JSON.stringify({ sha, merge_method: method }) });
+  }
   const row = await api(ctx.db, ctx.cipher, ctx.config, memberId, provider,
     `/projects/${enc(repo)}/merge_requests/${number}/merge`, { method: 'PUT', body: JSON.stringify({ sha, should_remove_source_branch: false }) });
   // `row.sha` is the source head. It is only what landed on the target after a fast-forward.
   return { sha: row.merge_commit_sha || row.squash_commit_sha || row.sha };
 }
 
-export async function findPromotion(ctx, memberId, provider, repo, runId) {
-  const rows = await listRequests(ctx, memberId, provider, repo);
-  return rows.find(x => x.source === 'dev' && x.target === 'prd' && x.title.includes(`[better-pr ${runId}]`)) || null;
+export async function findPromotion(ctx, memberId, run) {
+  const rows = await listRequests(ctx, memberId, run.provider, run.repo);
+  return rows.find(x => x.source === run.target && x.target === run.promote_to && x.title.includes(`[better-pr ${run.id}]`)) || null;
 }
 
-export async function createPromotion(ctx, memberId, provider, repo, title) {
-  const body = provider === 'github' ? { title, head: 'dev', base: 'prd', body: 'Production promotion started from better-pr.' }
-    : { title, source_branch: 'dev', target_branch: 'prd', description: 'Production promotion started from better-pr.' };
+export async function createPromotion(ctx, memberId, run) {
+  const { provider, repo, target: from, promote_to: to } = run;
+  const title = `Merge ${from} into ${to} [better-pr ${run.id}]`, text = 'Started from better-pr.';
+  const body = provider === 'github' ? { title, head: from, base: to, body: text }
+    : { title, source_branch: from, target_branch: to, description: text };
   const path = provider === 'github' ? `/repos/${repo}/pulls` : `/projects/${enc(repo)}/merge_requests`;
   return normalize(provider, repo, await api(ctx.db, ctx.cipher, ctx.config, memberId, provider, path, { method: 'POST', body: JSON.stringify(body) }));
 }

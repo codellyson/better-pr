@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import type { ProductionPreview, Run } from './api'
+import type { BranchPreview, Run } from './api'
 import { computed, reactive, ref } from 'vue'
 import { useDocumentTitle } from '../composables/useDocumentTitle'
 import { formatTimeAgo } from '../i18n/time-ago'
 import { routeForRequest } from '../source-routes'
 import { api, messageOf, requestMark } from './api'
 import AppNav from './AppNav.vue'
-import ProductionDialog from './ProductionDialog.vue'
+import NextBranchDialog from './NextBranchDialog.vue'
 import RunLine from './RunLine.vue'
 import { isActive, loadRuns, runs, runsError } from './runs'
 import { session } from './session'
@@ -41,7 +41,7 @@ const canRecheck = (run: Run) => run.state === 'failed' && !!run.merged_sha && (
 
 const resuming = ref<Run>()
 const resumeOpen = ref(false)
-async function resume(preview: ProductionPreview) {
+async function resume(preview: BranchPreview) {
   await api(`/api/runs/${resuming.value!.id}/confirm`, 'POST', { confirmProduction: true, devSHA: preview.devSHA, prodSHA: preview.prodSHA })
   await loadRuns()
 }
@@ -78,7 +78,7 @@ async function resume(preview: ProductionPreview) {
               {{ run.stop_requested ? 'Stopping…' : 'Stop' }}
             </UButton>
             <UButton color="neutral" variant="outline" v-if="canResume(run)" size="sm" @click="resuming = run; resumeOpen = true">
-              Continue to production…
+              Continue to {{ run.promote_to }}…
             </UButton>
             <UButton color="neutral" variant="outline" v-else-if="canRecheck(run)" size="sm" :disabled="busy === run.id" @click="act(run, 'recheck')">
               Check again
@@ -87,6 +87,6 @@ async function resume(preview: ProductionPreview) {
         </li>
       </ul>
     </section>
-    <ProductionDialog v-if="resuming" v-model:open="resumeOpen" :preview-path="`/api/runs/${resuming.id}/preview`" :confirm="resume" />
+    <NextBranchDialog v-if="resuming" v-model:open="resumeOpen" :from="resuming.target" :initial-to="resuming.promote_to!" :preview-path="() => `/api/runs/${resuming!.id}/preview`" :confirm="resume" />
   </main>
 </template>

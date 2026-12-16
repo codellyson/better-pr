@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import type { RequestRef } from '../source-routes'
 import type { DiffsStore } from '../stores/types'
-import type { ProductionPreview, RequestStatus, Run } from './api'
+import type { BranchPreview, RequestStatus, Run } from './api'
 import { useElementSize } from '@vueuse/core'
 import { computed, onScopeDispose, ref, useTemplateRef, watch, watchEffect } from 'vue'
 import { api, messageOf, requestQuery } from './api'
 import { poll } from './poll'
-import ProductionDialog from './ProductionDialog.vue'
+import NextBranchDialog from './NextBranchDialog.vue'
 import RunLine from './RunLine.vue'
 import { isActive, loadRuns, runs } from './runs'
 import { verdictOf } from './verdict'
@@ -17,7 +17,7 @@ const query = requestQuery(props.request)
 const status = ref<RequestStatus>()
 const error = ref('')
 const busy = ref(false)
-const productionOpen = ref(false)
+const nextOpen = ref(false)
 
 const { now: check, stop: stopChecking } = poll(async () => {
   try {
@@ -32,6 +32,8 @@ onScopeDispose(stopChecking)
 
 const verdict = computed(() => status.value && verdictOf(status.value))
 const run = computed(() => runs.value.find(entry => entry.provider === props.request.provider && entry.repo === props.request.repo && String(entry.number) === props.request.number))
+/** Where this repository's requests into the same branch last carried on to. */
+const lastSecond = computed(() => runs.value.find(entry => entry.provider === props.request.provider && entry.repo === props.request.repo && entry.target === status.value?.target && entry.promote_to)?.promote_to ?? undefined)
 const moving = computed(() => !!run.value && isActive(run.value))
 // The run knows about the merge seconds before the next poll would.
 watch(() => run.value?.state, () => void check())
@@ -40,12 +42,12 @@ watch(() => run.value?.state, () => void check())
 const outdated = computed(() => !!status.value && !status.value.merged && status.value.headSHA !== props.store.diff?.head?.sha)
 const left = computed(() => props.store.diff!.files.filter(file => !props.store.reviewed.has(file.sha)).length)
 
-async function ship(destination: 'dev' | 'prod', preview?: ProductionPreview) {
+async function ship(destination: 'dev' | 'prod', preview?: BranchPreview, promoteTo?: string) {
   const { provider, repo, number } = props.request
   const started = await api<Run>('/api/runs', 'POST', {
     provider, repo, number: Number(number), destination,
     headSHA: props.store.diff!.head!.sha,
-    ...(preview ? { confirmProduction: true, devSHA: preview.devSHA, prodSHA: preview.prodSHA } : {}),
+    ...(preview ? { confirmProduction: true, promoteTo, devSHA: preview.devSHA, prodSHA: preview.prodSHA } : {}),
   })
   runs.value = [started, ...runs.value]
   void loadRuns()
@@ -105,7 +107,7 @@ const TONE = { good: 'bg-success', busy: 'bg-warning', bad: 'bg-error', muted: '
             Checking if this can merge…
           </p>
           <p v-if="run?.error && run.state !== 'done'" class="mt-1 text-muted">
-            {{ run.destination === 'prod' && status?.merged ? 'Not in production' : 'Last run stopped' }}: {{ run.error }}
+            {{ run.destination === 'prod' && status?.merged ? `Not in ${run.promote_to}` : 'Last run stopped' }}: {{ run.error }}
             <RouterLink v-if="status?.merged" to="/activity" class="text-default underline underline-offset-2">
               Open activity
             </RouterLink>
@@ -119,15 +121,15 @@ const TONE = { good: 'bg-success', busy: 'bg-warning', bad: 'bg-error', muted: '
         </UButton>
         <template v-else-if="verdict?.canShip">
           <span v-if="left" class="text-muted tabular-nums">{{ left }} {{ left === 1 ? 'file' : 'files' }} not reviewed</span>
-          <UButton color="neutral" variant="outline" :disabled="busy" @click="productionOpen = true">
-            Dev, then production…
+          <UButton color="neutral" variant="outline" :disabled="busy" @click="nextOpen = true">
+            {{ status!.target }}, then {{ lastSecond ?? 'another branch' }}…
           </UButton>
           <UButton :loading="busy" :disabled="busy" @click="act(() => ship('dev'))">
-            Merge to dev
+            Merge to {{ status!.target }}
           </UButton>
         </template>
       </template>
     </div>
-    <ProductionDialog v-model:open="productionOpen" :preview-path="`/api/preview?${query}`" :before-merge="store.diff!.title" :confirm="preview => ship('prod', preview)" />
+    <NextBranchDialog v-model:open="nextOpen" v-if="status" :from="status.target" :initial-to="lastSecond" :preview-path="to => `/api/preview?${query}&to=${encodeURIComponent(to)}`" :branches-path="search => `/api/branches?${query}&search=${encodeURIComponent(search)}`" :before-merge="store.diff!.title" :confirm="(preview, to) => ship('prod', preview, to)" />
   </section>
 </template>

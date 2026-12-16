@@ -62,3 +62,13 @@ test('a database with invitations and roles keeps its people, accounts and repos
   assert.deepEqual(db.prepare('SELECT member_id, path FROM follows').all().map(row => Object.values(row)), [['a', 'team/app'], ['s', 'team/app']]);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name IN ('invites','watches')").get().n, 0);
 });
+
+test('a run from when the second branch was always prd still knows where it goes', () => {
+  const { db, ctx } = setup();
+  const ada = saveAccount(ctx, 'github', account('1', 'ada'));
+  createRun(db, { ...run, destination: 'prod', memberId: ada });
+  createRun(db, { ...run, number: 2, memberId: ada });
+  db.exec('ALTER TABLE runs DROP COLUMN promote_to');
+  migrate(db); migrate(db);
+  assert.deepEqual(db.prepare('SELECT promote_to FROM runs ORDER BY number').all().map(row => row.promote_to), ['prd', null]);
+});

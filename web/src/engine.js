@@ -46,7 +46,7 @@ async function advance(ctx, run) {
   if (run.state === 'waiting_source' || run.state === 'merging_target') {
     const item = await getRequest(ctx, owner, run.provider, run.repo, run.number);
     if (item.merged) {
-      if (run.state === 'waiting_source') return confirm(ctx, run, 'The request was merged outside this run. Review the current dev branch before promoting.');
+      if (run.state === 'waiting_source') return confirm(ctx, run, `The request was merged outside this run. Review ${run.target} on the provider.`);
       const current = await branchSHA(ctx, owner, run.provider, run.repo, run.target);
       const sha = run.merged_sha || item.mergeCommitSHA || current;
       if (current !== sha) return confirm(ctx, run, `${run.target} moved after the request merged. Review its current head.`);
@@ -59,7 +59,7 @@ async function advance(ctx, run) {
       return confirm(ctx, run, 'The source, target, or head commit changed. Review the request and start a new run.');
     if (run.state === 'merging_target') {
       // An earlier merge response may have been lost. The provider state above is checked first.
-      if (uncertainTooLong(ctx, run)) return fail(ctx, run, 'Could not confirm whether the provider accepted the dev merge. Inspect the request on the provider before starting another run.');
+      if (uncertainTooLong(ctx, run)) return fail(ctx, run, 'Could not confirm whether the provider accepted the merge. Inspect the request on the provider before starting another run.');
       schedule(db, run.id, 15_000);
       return;
     }
@@ -72,9 +72,9 @@ async function advance(ctx, run) {
     }
     if (reason) return fail(ctx, run, reason);
     if (run.destination === 'prod') {
-      const [devSHA, prodSHA] = await Promise.all(['dev','prd'].map(b => branchSHA(ctx, owner, run.provider, run.repo, b)));
+      const [devSHA, prodSHA] = await Promise.all([run.target, run.promote_to].map(b => branchSHA(ctx, owner, run.provider, run.repo, b)));
       if (devSHA !== run.expected_dev_sha || prodSHA !== run.expected_prod_sha)
-        return confirm(ctx, run, 'Dev or production changed since the preview. Review a new snapshot before shipping.');
+        return confirm(ctx, run, `${run.target} or ${run.promote_to} changed since the preview. Review it again before shipping.`);
     }
     if (stopBeforeAction(ctx, run)) return;
     transition(db, run.id, 'merging_target', `Checks passed. Requesting merge into ${run.target}.`);
@@ -102,60 +102,60 @@ async function advance(ctx, run) {
       transition(db, run.id, 'done', `Merged into ${run.target}; checks passed.`, { outcome: 'merged_dev' });
       return;
     }
-    const devSHA = await branchSHA(ctx, owner, run.provider, run.repo, 'dev');
-    if (devSHA !== run.expected_dev_sha) return confirm(ctx, run, 'Dev changed since the production preview. Review and confirm the new snapshot.');
-    transition(db, run.id, 'creating_promotion', 'Dev checks passed. Preparing the production promotion.');
+    const devSHA = await branchSHA(ctx, owner, run.provider, run.repo, run.target);
+    if (devSHA !== run.expected_dev_sha) return confirm(ctx, run, `${run.target} changed since the preview. Review it again before continuing.`);
+    transition(db, run.id, 'creating_promotion', `${run.target} checks passed. Opening the request into ${run.promote_to}.`);
     run = db.prepare('SELECT * FROM runs WHERE id=?').get(run.id);
   }
 
   if (run.state === 'creating_promotion') {
-    const devSHA = await branchSHA(ctx, owner, run.provider, run.repo, 'dev');
-    const prodSHA = await branchSHA(ctx, owner, run.provider, run.repo, 'prd');
+    const devSHA = await branchSHA(ctx, owner, run.provider, run.repo, run.target);
+    const prodSHA = await branchSHA(ctx, owner, run.provider, run.repo, run.promote_to);
     if (devSHA !== run.expected_dev_sha || prodSHA !== run.expected_prod_sha)
-      return confirm(ctx, run, 'Dev or production changed since confirmation. Review a fresh production preview.');
+      return confirm(ctx, run, `${run.target} or ${run.promote_to} changed since you confirmed. Review it again.`);
     if (stopBeforeAction(ctx, run)) return;
-    let promotion = await findPromotion(ctx, owner, run.provider, run.repo, run.id);
+    let promotion = await findPromotion(ctx, owner, run);
     if (!promotion) {
       if (stopBeforeAction(ctx, run)) return;
-      try { promotion = await createPromotion(ctx, owner, run.provider, run.repo, `Promote dev to production [better-pr ${run.id}]`); }
+      try { promotion = await createPromotion(ctx, owner, run); }
       catch (error) {
         if (error.status && error.status < 500) throw error;
         schedule(db, run.id, 15_000);
         return;
       }
     }
-    if (promotion.headSHA !== devSHA) return confirm(ctx, run, 'The promotion head changed. Review it before shipping.');
-    transition(db, run.id, 'waiting_promotion', `Promotion #${promotion.number} is open. Waiting for its checks.`, { promotion_number: promotion.number, promotion_sha: promotion.headSHA });
+    if (promotion.headSHA !== devSHA) return confirm(ctx, run, `${run.target} changed while its request was opening. Review it again.`);
+    transition(db, run.id, 'waiting_promotion', `Request #${promotion.number} into ${run.promote_to} is open. Waiting for its checks.`, { promotion_number: promotion.number, promotion_sha: promotion.headSHA });
     return;
   }
 
   if (run.state === 'waiting_promotion' || run.state === 'merging_prod') {
     const promotion = await getRequest(ctx, owner, run.provider, run.repo, run.promotion_number);
     if (promotion.merged) {
-      const sha = await branchSHA(ctx, owner, run.provider, run.repo, 'prd');
-      transition(db, run.id, 'waiting_prod', 'Merged into production. Waiting for production checks.', { promotion_sha: sha, no_ci_since: null });
+      const sha = await branchSHA(ctx, owner, run.provider, run.repo, run.promote_to);
+      transition(db, run.id, 'waiting_prod', `Merged into ${run.promote_to}. Waiting for its checks.`, { promotion_sha: sha, no_ci_since: null });
       return;
     }
-    if (promotion.headSHA !== run.expected_dev_sha || promotion.target !== 'prd' || promotion.source !== 'dev')
-      return confirm(ctx, run, 'The production promotion changed. Review it again.');
+    if (promotion.headSHA !== run.expected_dev_sha || promotion.target !== run.promote_to || promotion.source !== run.target)
+      return confirm(ctx, run, `The request into ${run.promote_to} changed. Review it again.`);
     if (run.state === 'merging_prod') {
-      if (uncertainTooLong(ctx, run)) return fail(ctx, run, 'Could not confirm whether the provider accepted the production merge. Inspect the promotion on the provider.');
+      if (uncertainTooLong(ctx, run)) return fail(ctx, run, `Could not confirm whether the provider accepted the merge into ${run.promote_to}. Inspect it on the provider.`);
       return schedule(db, run.id, 15_000);
     }
-    const devSHA = await branchSHA(ctx, owner, run.provider, run.repo, 'dev');
-    const prodSHA = await branchSHA(ctx, owner, run.provider, run.repo, 'prd');
+    const devSHA = await branchSHA(ctx, owner, run.provider, run.repo, run.target);
+    const prodSHA = await branchSHA(ctx, owner, run.provider, run.repo, run.promote_to);
     if (devSHA !== run.expected_dev_sha || prodSHA !== run.expected_prod_sha)
-      return confirm(ctx, run, 'Dev or production changed since confirmation. Review a fresh production preview.');
+      return confirm(ctx, run, `${run.target} or ${run.promote_to} changed since you confirmed. Review it again.`);
     const check = await checks(ctx, owner, run.provider, run.repo, promotion.headSHA);
     const reason = gate(promotion, check);
     if (reason === 'waiting' || reason === 'missing') return schedule(db, run.id);
     if (reason) return fail(ctx, run, reason);
     if (stopBeforeAction(ctx, run)) return;
-    transition(db, run.id, 'merging_prod', 'Promotion checks passed. Requesting the production merge.');
+    transition(db, run.id, 'merging_prod', `Checks passed. Requesting merge into ${run.promote_to}.`);
     try {
       await mergeRequest(ctx, owner, promotion, promotion.headSHA);
-      const sha = await branchSHA(ctx, owner, run.provider, run.repo, 'prd');
-      transition(db, run.id, 'waiting_prod', 'Merged into production. Waiting for production checks.', { promotion_sha: sha, no_ci_since: null });
+      const sha = await branchSHA(ctx, owner, run.provider, run.repo, run.promote_to);
+      transition(db, run.id, 'waiting_prod', `Merged into ${run.promote_to}. Waiting for its checks.`, { promotion_sha: sha, no_ci_since: null });
     } catch (error) {
       if (error.status && error.status < 500) throw error;
       schedule(db, run.id, 15_000);
@@ -164,13 +164,13 @@ async function advance(ctx, run) {
   }
 
   if (run.state === 'waiting_prod') {
-    const current = await branchSHA(ctx, owner, run.provider, run.repo, 'prd');
-    if (current !== run.promotion_sha) return confirm(ctx, run, 'Production moved after the merge. Verify the current production head.');
+    const current = await branchSHA(ctx, owner, run.provider, run.repo, run.promote_to);
+    if (current !== run.promotion_sha) return confirm(ctx, run, `${run.promote_to} moved after the merge. Check its current head.`);
     const check = await checks(ctx, owner, run.provider, run.repo, current);
-    if (['failed','manual','skipped'].includes(check.state)) return fail(ctx, run, `Production checks are ${check.state}. The merge remains in production; inspect the provider.`);
-    if (check.state === 'missing') return waitForCI(ctx, run, 'Production checks have not appeared yet.');
+    if (['failed','manual','skipped'].includes(check.state)) return fail(ctx, run, `${run.promote_to} checks are ${check.state}. The merge remains on ${run.promote_to}; inspect the provider.`);
+    if (check.state === 'missing') return waitForCI(ctx, run, `${run.promote_to} checks have not appeared yet.`);
     if (check.state === 'pending') return schedule(db, run.id);
-    transition(db, run.id, 'done', 'Production checks passed. Shipping is complete.', { outcome: 'live_prod' });
+    transition(db, run.id, 'done', `${run.promote_to} checks passed. Shipping is complete.`, { outcome: 'live_prod' });
   }
 }
 

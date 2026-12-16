@@ -38,7 +38,9 @@ export interface Run {
   title: string
   target: string
   request_url: string
+  /** `dev` ends at `target`, whatever its name; `prod` carries on into `promote_to`. */
   destination: 'dev' | 'prod'
+  promote_to: string | null
   state: string
   outcome: string | null
   error: string | null
@@ -54,7 +56,8 @@ export interface Run {
   events: { at: number, state: string, message: string }[]
 }
 
-export interface ProductionPreview {
+/** The heads of the first and second branch, and what the first has that the second does not. */
+export interface BranchPreview {
   devSHA: string
   prodSHA: string
   ridingCommits: { sha: string, title: string }[]

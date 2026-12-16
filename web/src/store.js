@@ -18,11 +18,11 @@ export function sessionFor(db, token) {
 export function createRun(db, data) {
   const id = randomUUID(), now = Date.now();
   db.prepare(`INSERT INTO runs(id,provider,repo,number,destination,target,source,title,request_url,
-    started_by,state,head_sha,expected_dev_sha,expected_prod_sha,next_check_at,created_at,updated_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    started_by,state,head_sha,expected_dev_sha,expected_prod_sha,next_check_at,created_at,updated_at,promote_to)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
     id, data.provider, data.repo, data.number, data.destination, data.target, data.source,
     data.title, data.requestURL, data.memberId, 'waiting_source', data.headSHA,
-    data.devSHA ?? null, data.prodSHA ?? null, now, now, now,
+    data.devSHA ?? null, data.prodSHA ?? null, now, now, now, data.promoteTo ?? null,
   );
   db.prepare('INSERT INTO run_events(run_id,at,state,message) VALUES(?,?,?,?)')
     .run(id, now, 'waiting_source', `Waiting for ${data.provider === 'github' ? 'PR' : 'MR'} checks`);

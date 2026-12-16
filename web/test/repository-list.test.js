@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { listRepositories } from '../src/providers.js';
+import { listRepositories, searchBranches } from '../src/providers.js';
 
 test('GitHub repository listing pages through all accessible results', async () => {
   const originalFetch = globalThis.fetch;
@@ -32,4 +32,18 @@ test('GitHub repository listing pages through all accessible results', async () 
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('GitHub branch search matches anywhere in the name', async () => {
+  const ctx = { db: { prepare: () => ({ get: () => ({ access_token: 'encrypted', expires_at: null }) }) },
+    cipher: { decrypt: () => 'token' }, config: { github: {}, gitlab: {} } };
+  const original = globalThis.fetch;
+  let repository = { refs: { nodes: [{ name: 'release/1.0' }] } }, sent;
+  globalThis.fetch = async (url, options) => { assert.equal(url, 'https://api.github.com/graphql'); sent = JSON.parse(options.body).variables; return new Response(JSON.stringify({ data: { repository } })); };
+  try {
+    assert.deepEqual(await searchBranches(ctx, 'person', 'github', 'team/app', '1.0'), ['release/1.0']);
+    assert.deepEqual(sent, { owner: 'team', name: 'app', search: '1.0' });
+    repository = null;
+    await assert.rejects(searchBranches(ctx, 'person', 'github', 'team/app', ''), { status: 404 });
+  } finally { globalThis.fetch = original; }
 });

@@ -1,6 +1,6 @@
 # better-pr web
 
-better-pr web is for reviewing GitHub pull requests and GitLab merge requests, shipping requests into `dev`, optionally promoting `dev` into `prd`, and tracking durable runs. It is the first implementation of [the migration plan](../WEB_APP_PLAN.md). The original Weaver macOS app remains available.
+better-pr web is for reviewing GitHub pull requests and GitLab merge requests, merging them into the branch they target, optionally carrying on into a second branch, and tracking durable runs. It is the first implementation of [the migration plan](../WEB_APP_PLAN.md). The original Weaver macOS app remains available.
 
 ## Run locally
 
@@ -18,7 +18,7 @@ Anyone with a GitHub or GitLab account can sign in. There are no invitations or 
 
 - Each person has their own list of repositories.
 - A repository's requests and runs are visible to people who can open that repository on the provider. Activity lists your own runs and those in repositories on your list.
-- A run can be stopped or rechecked by the person who started it, or by anyone who can merge to the repository (GitLab Developer role, GitHub push access). Only the person who started it can continue it to production.
+- A run can be stopped or rechecked by the person who started it, or by anyone who can merge to the repository (GitLab Developer role, GitHub push access). Only the person who started it can continue it into the second branch.
 - Permissions are remembered for up to five minutes when listing or stopping runs. Reviewing and merging always ask the provider.
 
 ## Tests and the interface
@@ -48,9 +48,9 @@ Merges use the OAuth identity of the person who starts a run. If that authorizat
 
 ## First-release limits
 
-- GitHub.com, and GitLab.com or the one GitLab in `GITLAB_URL`; the branch route is `feature → dev → prd`.
+- GitHub.com, and GitLab.com or the one GitLab in `GITLAB_URL`; a request merges into its own target branch, and can carry on into any second branch you pick.
 - Existing requests can be reviewed and shipped. Creating requests and a precreation diff preview are follow-up work.
 - A change the provider leaves out for size is marked as too large; open it on the provider.
 - Comments, approvals and summaries are not in the review screen yet.
 - The interface polls while open; the server worker continues while browsers are closed. Browser notifications and external alerts are not part of this first release.
-- Production promotion is blocked when `dev` or `prd` moves after confirmation. The user must review a new preview and start a new run.
+- Carrying on into a second branch is blocked when either branch moves after confirmation. The user must review a new preview and start a new run.

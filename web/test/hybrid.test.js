@@ -8,8 +8,8 @@ import { startFakeGitLab } from './fake-gitlab.js';
 
 const request = 'provider=gitlab&repo=team%2Fapp&number=12';
 
-async function setup(t) {
-  const gitlab = await startFakeGitLab();
+async function setup(t, options) {
+  const gitlab = await startFakeGitLab(options);
   const db = openDatabase(':memory:');
   let app;
   const server = createServer((req, res) => app.handle(req, res));
@@ -223,12 +223,31 @@ test('a request whose pipeline is still running waits instead of failing', async
 test('dev, then production ships the confirmed snapshot', async t => {
   const { app, db, gitlab, desktop } = await setup(t);
   const call = await desktop();
-  const { devSHA, prodSHA } = await (await call(`/api/preview?${request}`)).json();
-  const ship = { provider: 'gitlab', repo: 'team/app', number: 12, destination: 'prod', devSHA, prodSHA };
+  const { devSHA, prodSHA } = await (await call(`/api/preview?${request}&to=prd`)).json();
+  const ship = { provider: 'gitlab', repo: 'team/app', number: 12, destination: 'prod', promoteTo: 'prd', devSHA, prodSHA };
   assert.equal((await call('/api/runs', 'POST', ship)).ok, false, 'production needs an explicit confirmation');
   assert.equal((await call('/api/runs', 'POST', { ...ship, confirmProduction: true })).status, 201);
   for (let i = 0; i < 8; i++) { db.exec('UPDATE runs SET next_check_at=0'); await app.due(); }
   const run = db.prepare('SELECT state, error FROM runs').get();
   assert.equal(run.state, 'done', run.error);
   assert.equal(gitlab.state.branches.prd, '9'.repeat(40));
+});
+
+test('a request into main merges there, and can carry on to any branch found by search', async t => {
+  const { app, db, gitlab, desktop } = await setup(t, { request: { target: 'main' } });
+  const call = await desktop();
+  const found = await (await call('/api/branches?provider=gitlab&repo=team%2Fapp&search=1.0')).json();
+  assert.deepEqual(found.items, ['release/1.0']);
+  assert.equal((await call(`/api/preview?${request}&to=main`)).status, 400, 'main cannot carry on to itself');
+  assert.equal((await call(`/api/preview?${request}&to=..%2F..`)).status, 400);
+  const { devSHA, prodSHA } = await (await call(`/api/preview?${request}&to=release%2F1.0`)).json();
+  const ship = { provider: 'gitlab', repo: 'team/app', number: 12, destination: 'prod', devSHA, prodSHA, confirmProduction: true };
+  assert.equal((await call('/api/runs', 'POST', ship)).status, 400, 'a second branch has to be chosen');
+  assert.equal((await call('/api/runs', 'POST', { ...ship, promoteTo: 'release/1.0' })).status, 201);
+  for (let i = 0; i < 8; i++) { db.exec('UPDATE runs SET next_check_at=0'); await app.due(); }
+  const run = db.prepare('SELECT state, error FROM runs').get();
+  assert.equal(run.state, 'done', run.error);
+  assert.equal(gitlab.state.branches.main, 'c'.repeat(40));
+  assert.equal(gitlab.state.branches['release/1.0'], '9'.repeat(40));
+  assert.equal(gitlab.state.branches.prd, 'e'.repeat(40));
 });
