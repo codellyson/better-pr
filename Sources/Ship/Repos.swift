@@ -41,7 +41,7 @@ struct RequestDiff {
     var additions: Int { files.reduce(0) { $0 + $1.additions } }
     var deletions: Int { files.reduce(0) { $0 + $1.deletions } }
 
-    private static func limitedPatch(_ patch: String?) -> (String?, Bool) {
+    static func limitedPatch(_ patch: String?) -> (String?, Bool) {
         guard let patch, !patch.isEmpty else { return (nil, false) }
         let limit = 12_000
         return patch.count > limit ? (String(patch.prefix(limit)), true) : (patch, false)
@@ -157,6 +157,18 @@ extension GitLab {
                                                 "-f", "title=\(title)"])
         guard let url = (try json(data) as? [String: Any])?["web_url"] as? String else { throw Shell.Failure(message: "GitLab didn't return the new MR") }
         return url
+    }
+
+    static func markReady(_ mr: OpenMR) async throws {
+        let p = mr.project.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? mr.project
+        let base = "projects/\(p)/merge_requests/\(mr.iid)"
+        let data = try await Shell.run("glab", ["api", base])
+        let title = (try json(data) as? [String: Any])?["title"] as? String ?? mr.title
+        let ready = DraftTitle.ready(title)
+        guard ready != title else {
+            throw Shell.Failure(message: "!\(mr.iid) is a draft, but its title has no Draft: or WIP: prefix to remove")
+        }
+        _ = try await Shell.run("glab", ["api", "-X", "PUT", base, "-f", "title=\(ready)"])
     }
 }
 

@@ -273,7 +273,8 @@ struct OpenMR: Identifiable, Hashable {
     var repo: String { project.split(separator: "/").last.map(String.init) ?? project }
     var mark: String { isGitHub ? "#" : "!" }
     var status: (text: String, tone: Tone) { (statusText, tone) }
-    var canShip: Bool { statusText != "Conflict" && statusText != "Draft" }
+    var isDraft: Bool { statusText == "Draft" }
+    var canShip: Bool { statusText != "Conflict" && !isDraft }
 
     var isStale: Bool { (created.map { Date().timeIntervalSince($0) } ?? 0) > 14 * 86_400 }
 
@@ -297,6 +298,14 @@ struct OpenMR: Identifiable, Hashable {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return f.date(from: s) ?? ISO8601DateFormatter().date(from: s)
+    }
+}
+
+enum DraftTitle {
+    /// GitLab tracks drafts with a title prefix. Removes "Draft:", "WIP:", "[Draft]" and "(WIP)".
+    static func ready(_ title: String) -> String {
+        title.replacingOccurrences(of: #"^\s*(?:[\[(]\s*)?(?:draft|wip)\b\s*(?:[\])]\s*)?:?\s*"#,
+                                   with: "", options: [.regularExpression, .caseInsensitive])
     }
 }
 
@@ -740,6 +749,20 @@ final class Store: ObservableObject {
             mrs.removeAll { $0.id == mr.id }
         } catch {
             notice = "Couldn't close \(mr.mark)\(mr.iid): \(error.localizedDescription)"
+        }
+    }
+
+    func markReady(_ mr: OpenMR) async {
+        do {
+            if mr.isGitHub {
+                _ = try await Shell.run("gh", ["pr", "ready", String(mr.iid), "-R", String(mr.project.dropFirst("github.com/".count))])
+            } else {
+                try await GitLab.markReady(mr)
+            }
+            notice = "Marked \(mr.mark)\(mr.iid) ready"
+            await reloadMRs()
+        } catch {
+            notice = "Couldn't mark \(mr.mark)\(mr.iid) ready: \(error.localizedDescription)"
         }
     }
 

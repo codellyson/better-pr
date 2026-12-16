@@ -1,7 +1,7 @@
 .env
-.data/
-.nuxt/
-.output/
-.wrangler/
+data/
+dist/
 node_modules/
 .cloudflare/
+.wrangler/
+cloudflare/assets.generated.js

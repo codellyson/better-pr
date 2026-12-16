@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Shell(swift:*)",
+      "Shell(ls -la ~/.ship 2>/dev/null; echo \"--- logs ---\"; ls -lt ~/.ship/logs 2>/dev/null | head -12; echo \"--- tools ---\"; which glab gh jq)",
+      "Shell(gh:*)",
+      "Shell(glab:*)",
+      "Shell(.build/release/Ship:*)",
+      "Shell(osascript -e 'tell application \"System Events\" to tell (first process whose unix id is 48754) to click at {364, 207}' 2>&1; echo \"---\"; osascript -e 'tell application \"System Events\" to tell (first process whose unix id is 48754) to get entire contents of window 1' 2>&1 | head -c 3000)",
+      "Shell(screencapture:*)"
+    ],
+    "deny": [],
+    "defaultMode": "default"
+  }
+}

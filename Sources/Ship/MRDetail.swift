@@ -6,6 +6,8 @@ struct MRDetail: Equatable {
         let additions: Int
         let deletions: Int
         let change: String
+        var patch: String?
+        var patchIsTruncated = false
         var id: String { path }
     }
 
@@ -46,6 +48,18 @@ struct MRDetail: Equatable {
     var approvedBy: [String] = []
     var review = ""
     var comments = 0
+}
+
+enum FilePatches {
+    /// Parses `gh api --jq '{filename, patch}'` output: one compact JSON object per line.
+    static func github(_ text: String) -> [String: String] {
+        text.split(separator: "\n").reduce(into: [String: String]()) { found, line in
+            guard let data = String(line).data(using: .utf8),
+                  let f = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let path = f["filename"] as? String, let patch = f["patch"] as? String else { return }
+            found[path] = patch
+        }
+    }
 }
 
 private let isoFrac: ISO8601DateFormatter = {
@@ -91,7 +105,9 @@ extension GitLab {
                 if line.hasPrefix("-") && !line.hasPrefix("---") { del += 1 }
             }
             let change = f["new_file"] as? Bool == true ? "added" : f["deleted_file"] as? Bool == true ? "deleted" : f["renamed_file"] as? Bool == true ? "renamed" : "modified"
-            return .init(path: f["new_path"] as? String ?? "", additions: add, deletions: del, change: change)
+            let (patch, truncated) = RequestDiff.limitedPatch(f["diff"] as? String)
+            return .init(path: f["new_path"] as? String ?? "", additions: add, deletions: del, change: change,
+                         patch: patch, patchIsTruncated: truncated)
         }
         d.additions = d.files.reduce(0) { $0 + $1.additions }
         d.deletions = d.files.reduce(0) { $0 + $1.deletions }
@@ -114,6 +130,10 @@ extension GitHub {
         let repo = String(mr.project.dropFirst("github.com/".count))
         let data = try await Shell.run("gh", ["pr", "view", String(mr.iid), "-R", repo, "--json",
                                               "body,headRefName,baseRefName,createdAt,updatedAt,additions,deletions,files,commits,statusCheckRollup,reviews,reviewDecision,comments"])
+        let patchText = (try? await Shell.run("gh", ["api", "--paginate", "repos/\(repo)/pulls/\(mr.iid)/files?per_page=100",
+                                                     "--jq", ".[] | select(.patch != null) | {filename, patch}"]))
+            .map { String(decoding: $0, as: UTF8.self) } ?? ""
+        let patches = FilePatches.github(patchText)
         let m = object(data)
         var d = MRDetail()
         d.description = m["body"] as? String ?? ""
@@ -125,8 +145,11 @@ extension GitHub {
         d.deletions = m["deletions"] as? Int ?? 0
         d.comments = (m["comments"] as? [Any])?.count ?? 0
         d.files = (m["files"] as? [[String: Any]] ?? []).map {
-            .init(path: $0["path"] as? String ?? "", additions: $0["additions"] as? Int ?? 0,
-                  deletions: $0["deletions"] as? Int ?? 0, change: ($0["changeType"] as? String ?? "modified").lowercased())
+            let path = $0["path"] as? String ?? ""
+            let (patch, truncated) = RequestDiff.limitedPatch(patches[path])
+            return .init(path: path, additions: $0["additions"] as? Int ?? 0,
+                         deletions: $0["deletions"] as? Int ?? 0, change: ($0["changeType"] as? String ?? "modified").lowercased(),
+                         patch: patch, patchIsTruncated: truncated)
         }
         d.commits = (m["commits"] as? [[String: Any]] ?? []).map { c in
             let author = (c["authors"] as? [[String: Any]])?.first?["name"] as? String ?? ""

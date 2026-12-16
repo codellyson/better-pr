@@ -518,7 +518,11 @@ struct MRTable: View {
         }
         .contextMenu(forSelectionType: OpenMR.ID.self) { ids in
             if let mr = mrs.first(where: { ids.contains($0.id) }) {
-                Button("Merge into \(mr.target)") { store.ship(mr.web_url) }.disabled(!mr.canShip)
+                if mr.isDraft {
+                    Button("Mark Ready") { Task { await store.markReady(mr) } }
+                } else {
+                    Button("Merge into \(mr.target)") { store.ship(mr.web_url) }.disabled(!mr.canShip)
+                }
                 Divider()
                 Button(mr.isGitHub ? "Open in GitHub" : "Open in GitLab") { open(mr.web_url) }
                 Button("Copy Link") {
@@ -676,14 +680,20 @@ struct ShipMenu: View {
             .pickerStyle(.menu)
             .fixedSize()
             .help("Where this ends up. \(mr.target) merges only into \(mr.target); a production branch merges into dev first, then promotes dev.")
-            Button("Ship") {
-                let dest = choice.wrappedValue
-                store.ship(mr.web_url, to: dest == mr.target ? nil : dest)
-                store.destChoice[mr.id] = nil
+            if mr.isDraft {
+                Button("Mark Ready") { Task { await store.markReady(mr) } }
+                    .fixedSize()
+                    .help("Take this draft out of draft so it can be merged")
+            } else {
+                Button("Ship") {
+                    let dest = choice.wrappedValue
+                    store.ship(mr.web_url, to: dest == mr.target ? nil : dest)
+                    store.destChoice[mr.id] = nil
+                }
+                .fixedSize()
+                .disabled(!mr.canShip)
+                .help(mr.canShip ? "Ship to \(choice.wrappedValue)" : "Resolve the conflict first")
             }
-            .fixedSize()
-            .disabled(!mr.canShip)
-            .help(mr.canShip ? "Ship to \(choice.wrappedValue)" : "Resolve the conflict first")
         }
         .task(id: mr.project) { if mr.target == "dev" { _ = await store.destinations(for: mr.project) } }
     }
@@ -1205,14 +1215,7 @@ struct CreateRequestSheet: View {
                                     ForEach(preview.files) { file in
                                         DisclosureGroup {
                                             if let patch = file.patch {
-                                                ScrollView(.horizontal) {
-                                                    Text(patch)
-                                                        .font(.system(size: 11, design: .monospaced))
-                                                        .textSelection(.enabled)
-                                                        .fixedSize(horizontal: true, vertical: false)
-                                                        .padding(8)
-                                                }
-                                                .frame(maxHeight: 260)
+                                                DiffPreview(patch: patch)
                                                 if file.patchIsTruncated {
                                                     Text("Patch shortened here. Open the full comparison to review the rest.")
                                                         .font(.callout).foregroundStyle(.orange)
@@ -1222,11 +1225,16 @@ struct CreateRequestSheet: View {
                                                     .font(.callout).foregroundStyle(.secondary)
                                             }
                                         } label: {
-                                            HStack {
-                                                Text(file.path).lineLimit(1).truncationMode(.middle)
+                                            HStack(spacing: 8) {
+                                                Image(systemName: "doc.text")
+                                                    .foregroundStyle(.secondary)
+                                                Text(file.path)
+                                                    .font(.system(.callout, design: .monospaced))
+                                                    .lineLimit(1).truncationMode(.middle)
                                                 Spacer(minLength: 8)
                                                 Text(file.change).foregroundStyle(.secondary)
-                                                Text("+\(file.additions) −\(file.deletions)").monospacedDigit()
+                                                Text("+\(file.additions)").foregroundStyle(.green).monospacedDigit()
+                                                Text("−\(file.deletions)").foregroundStyle(.red).monospacedDigit()
                                             }
                                         }
                                     }
@@ -1309,6 +1317,58 @@ struct CreateRequestSheet: View {
             self.error = error.localizedDescription
         }
         isCreating = false
+    }
+}
+
+struct DiffPreview: View {
+    let patch: String
+
+    private static let charWidth: CGFloat = 6.6
+    private static let fontSize: CGFloat = 11
+
+    private var lines: [Substring] { patch.split(separator: "\n", omittingEmptySubsequences: false) }
+    private var width: CGFloat { CGFloat(lines.map(\.count).max() ?? 0) * Self.charWidth }
+
+    var body: some View {
+        ScrollView(.vertical) {
+            ScrollView(.horizontal) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                        Text(line.isEmpty ? " " : String(line))
+                            .font(.system(size: Self.fontSize, design: .monospaced))
+                            .foregroundStyle(foreground(line))
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .frame(minWidth: width, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 1)
+                            .background(background(line))
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+        .frame(maxHeight: 320)
+        .background(Color.primary.opacity(0.03))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.08)))
+        .accessibilityLabel("Diff")
+    }
+
+    private func foreground(_ line: Substring) -> Color {
+        if line.hasPrefix("+++") || line.hasPrefix("---") { return .secondary }
+        if line.hasPrefix("+") { return .green }
+        if line.hasPrefix("-") { return .red }
+        if line.hasPrefix("@@") { return .accentColor }
+        return .primary
+    }
+
+    private func background(_ line: Substring) -> Color {
+        if line.hasPrefix("+++") || line.hasPrefix("---") { return .clear }
+        if line.hasPrefix("+") { return .green.opacity(0.10) }
+        if line.hasPrefix("-") { return .red.opacity(0.10) }
+        if line.hasPrefix("@@") { return Color.accentColor.opacity(0.08) }
+        return .clear
     }
 }
 
@@ -1675,7 +1735,11 @@ struct GroupedMRRow: View {
         .padding(.vertical, 3)
         .padding(.leading, 18)
         .contextMenu {
-            Button("Merge into \(mr.target)") { store.ship(mr.web_url) }.disabled(!mr.canShip)
+            if mr.isDraft {
+                Button("Mark Ready") { Task { await store.markReady(mr) } }
+            } else {
+                Button("Merge into \(mr.target)") { store.ship(mr.web_url) }.disabled(!mr.canShip)
+            }
             Divider()
             Button(mr.isGitHub ? "Open in GitHub" : "Open in GitLab") { open(mr.web_url) }
             Button("Copy Link") {
@@ -1770,13 +1834,27 @@ struct MRInspector: View {
                     }
                     section("files", title: "\(d.files.count) file\(d.files.count == 1 ? "" : "s") changed", tone: nil, autoOpen: false) {
                         ForEach(d.files) { f in
-                            HStack(spacing: 8) {
-                                Text(f.path.components(separatedBy: "/").last ?? f.path).lineLimit(1)
-                                Spacer()
-                                Text("+\(f.additions)").foregroundStyle(.green).monospacedDigit()
-                                Text("−\(f.deletions)").foregroundStyle(.red).monospacedDigit()
+                            DisclosureGroup {
+                                if let patch = f.patch {
+                                    DiffPreview(patch: patch)
+                                    if f.patchIsTruncated {
+                                        Text("Patch shortened here. Open it in \(mr.isGitHub ? "GitHub" : "GitLab") to review the rest.")
+                                            .font(.callout).foregroundStyle(.orange)
+                                    }
+                                } else {
+                                    Text("Patch unavailable for this file. Review it in \(mr.isGitHub ? "GitHub" : "GitLab").")
+                                        .font(.callout).foregroundStyle(.secondary)
+                                }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Text(f.path.components(separatedBy: "/").last ?? f.path).lineLimit(1).truncationMode(.middle)
+                                    Spacer(minLength: 8)
+                                    Text(f.change).foregroundStyle(.secondary)
+                                    Text("+\(f.additions)").foregroundStyle(.green).monospacedDigit()
+                                    Text("−\(f.deletions)").foregroundStyle(.red).monospacedDigit()
+                                }
+                                .help(f.path)
                             }
-                            .help(f.path)
                         }
                     }
                     section("commits", title: "\(d.commits.count) commit\(d.commits.count == 1 ? "" : "s")", tone: nil, autoOpen: false) {
@@ -1871,8 +1949,8 @@ struct Verdict {
         } else if !failed.isEmpty {
             (title, detail, tone) = ("\(failed.count == 1 ? "A check" : "\(failed.count) checks") failed",
                                      failed.prefix(3).map(\.name).joined(separator: ", ") + ". Fix and push before shipping.", .bad)
-        } else if mr.statusText == "Draft" {
-            (title, detail, tone) = ("Still a draft", "Shipping marks it ready first.", .muted)
+        } else if mr.isDraft {
+            (title, detail, tone) = ("Still a draft", "Mark it ready first, then ship.", .muted)
         } else if d.review == "Changes requested" {
             (title, detail, tone) = ("Changes requested", "A reviewer asked for changes.", .bad)
         } else if !d.review.isEmpty {
@@ -2008,6 +2086,7 @@ struct MergeButtons: View {
     @ObservedObject private var store = Store.shared
     let mr: OpenMR
     @Binding var confirmProd: Bool
+    @State private var markingReady = false
 
     private var prod: String? { store.prodBranches[mr.project]?.first }
     private var activeRun: Run? {
@@ -2033,6 +2112,17 @@ struct MergeButtons: View {
             Label("Done · \(completedRun.resultLabel)", systemImage: "checkmark.circle.fill")
                 .font(.callout.weight(.medium))
                 .foregroundStyle(.green)
+        } else if mr.isDraft {
+            Button(markingReady ? "Marking Ready…" : "Mark Ready") {
+                markingReady = true
+                Task {
+                    await store.markReady(mr)
+                    markingReady = false
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(markingReady)
+            .help("Take this draft out of draft so it can be merged")
         } else if mr.target == "dev" {
             Button("Merge to dev") { store.ship(mr.web_url) }
                 .disabled(!mr.canShip)
