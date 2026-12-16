@@ -52,11 +52,6 @@ fn api_url(path: &str) -> Result<Url, String> {
 }
 
 #[tauri::command]
-fn server() -> &'static str {
-    SERVER
-}
-
-#[tauri::command]
 async fn api(weaver: State<'_, Weaver>, path: String, method: String, body: Option<Value>) -> Result<Reply, String> {
     let method = method.parse::<reqwest::Method>().map_err(text)?;
     let mut request = weaver.http.request(method, api_url(&path)?);
@@ -84,6 +79,11 @@ fn sign_in(app: AppHandle, weaver: State<'_, Weaver>, provider: String) -> Resul
 }
 
 #[tauri::command]
+fn cancel_sign_in(weaver: State<'_, Weaver>) {
+    *weaver.verifier.lock().unwrap() = None;
+}
+
+#[tauri::command]
 fn sign_out(weaver: State<'_, Weaver>) -> Result<(), String> {
     *weaver.token.lock().unwrap() = None;
     match keychain()?.delete_credential() {
@@ -96,39 +96,52 @@ fn challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(verifier))
 }
 
-/// The code in `weaver://auth?code=…`, and nothing else a link might carry.
-fn code_from(url: &Url) -> Option<String> {
-    (url.scheme() == "weaver" && url.host_str() == Some("auth"))
-        .then(|| url.query_pairs().find(|(key, _)| key == "code").map(|(_, code)| code.into_owned()))
-        .flatten()
+/// What `weaver://auth?code=…` or `weaver://auth?error=…` brings back, and nothing else a link might carry.
+fn answer_from(url: &Url) -> Option<Result<String, String>> {
+    if url.scheme() != "weaver" || url.host_str() != Some("auth") {
+        return None;
+    }
+    url.query_pairs().find_map(|(key, value)| match key.as_ref() {
+        "code" => Some(Ok(value.into_owned())),
+        "error" => Some(Err(value.into_owned())),
+        _ => None,
+    })
 }
 
 async fn finish_sign_in(app: &AppHandle, code: String, verifier: String) -> Result<(), String> {
     let weaver = app.state::<Weaver>();
-    let response = weaver
+    let mut request = weaver
         .http
         .post(format!("{SERVER}/auth/desktop/token"))
-        .json(&json!({ "code": code, "verifier": verifier }))
-        .send()
-        .await
-        .map_err(offline)?;
+        .json(&json!({ "code": code, "verifier": verifier }));
+    // Signed in already: the account joins this session instead of starting another.
+    let current = weaver.token.lock().unwrap().clone();
+    if let Some(token) = current {
+        request = request.bearer_auth(token);
+    }
+    let response = request.send().await.map_err(offline)?;
+    let connected = response.status().is_success();
     let body: Value = response.json().await.unwrap_or(Value::Null);
-    let Some(token) = body["token"].as_str() else {
-        return Err(body["error"].as_str().unwrap_or("Sign-in did not finish. Try again.").into());
-    };
-    keychain()?.set_password(token).map_err(text)?;
-    *weaver.token.lock().unwrap() = Some(token.into());
-    *weaver.verifier.lock().unwrap() = None;
+    if !connected {
+        return Err(body["error"].as_str().unwrap_or("failed").into());
+    }
+    if let Some(token) = body["token"].as_str() {
+        keychain()?.set_password(token).map_err(text)?;
+        *weaver.token.lock().unwrap() = Some(token.into());
+    }
     Ok(())
 }
 
 fn open_link(app: &AppHandle, url: &Url) {
-    let verifier = app.state::<Weaver>().verifier.lock().unwrap().clone();
-    // A link this app did not ask for must not sign anyone in.
-    let (Some(code), Some(verifier)) = (code_from(url), verifier) else { return };
+    let Some(answer) = answer_from(url) else { return };
+    // A link this app did not ask for must not sign anyone in, and each request is answered once.
+    let Some(verifier) = app.state::<Weaver>().verifier.lock().unwrap().take() else { return };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let result = finish_sign_in(&app, code, verifier).await;
+        let result = match answer {
+            Ok(code) => finish_sign_in(&app, code, verifier).await,
+            Err(reason) => Err(reason),
+        };
         if let Some(window) = app.get_webview_window("main") {
             let _ = window.set_focus();
         }
@@ -151,7 +164,7 @@ pub fn run() {
             app.deep_link().on_open_url(move |event| event.urls().iter().for_each(|url| open_link(&handle, url)));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![server, api, sign_in, sign_out])
+        .invoke_handler(tauri::generate_handler![api, sign_in, cancel_sign_in, sign_out])
         .run(tauri::generate_context!())
         .expect("error while running Weaver");
 }
@@ -169,9 +182,10 @@ mod tests {
     }
 
     #[test]
-    fn reads_codes_only_from_the_sign_in_link() {
-        let code = |url: &str| code_from(&Url::parse(url).unwrap());
-        assert_eq!(code("weaver://auth?code=abc").as_deref(), Some("abc"));
+    fn reads_answers_only_from_the_sign_in_link() {
+        let code = |url: &str| answer_from(&Url::parse(url).unwrap());
+        assert_eq!(code("weaver://auth?code=abc"), Some(Ok("abc".into())));
+        assert_eq!(code("weaver://auth?error=cancelled"), Some(Err("cancelled".into())));
         assert_eq!(code("weaver://other?code=abc"), None);
         assert_eq!(code("weaver://auth"), None);
     }

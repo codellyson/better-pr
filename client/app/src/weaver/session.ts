@@ -1,17 +1,16 @@
 import type { Provider } from './api'
 import { shallowRef } from 'vue'
-import { api, messageOf, setCsrf, whenSignedOut } from './api'
+import { api, messageOf, reportLost, setCsrf, whenSignedOut } from './api'
 import { desktopSignOut, isDesktop } from './desktop'
 
 export interface Session {
   signedIn: boolean
   providers: Provider[]
-  /** Nobody has joined yet: the first person in needs the bootstrap code. */
-  firstMember?: boolean
   csrf?: string | null
-  member?: { id: string, name: string, role: 'admin' | 'member' }
+  member?: { id: string, name: string }
   identities?: { provider: Provider, login: string }[]
   watches?: { provider: Provider, path: string }[]
+  reconnect?: Provider[]
 }
 
 export const session = shallowRef<Session>()
@@ -23,6 +22,7 @@ export async function loadSession(): Promise<void> {
     const loaded = await api<Session>('/api/bootstrap')
     setCsrf(loaded.csrf)
     session.value = loaded
+    reportLost(loaded.reconnect)
   }
   catch (error) {
     sessionError.value = messageOf(error)

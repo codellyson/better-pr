@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { refFromRoute, REQUEST_PATH, routeForRequest } from '../source-routes'
 import { stationsOf } from './runs'
-import { toPayload } from './source'
+import { session } from './session'
+import { createRequestSource, toPayload } from './source'
 import { verdictOf } from './verdict'
 
 const ref = { kind: 'request', provider: 'gitlab', repo: 'team/app', number: '12' } as const
@@ -41,6 +42,14 @@ describe('gitlab diffs', () => {
     const large = [{ patch: null, truncated: true }]
     expect(await shas(large, 'head1')).not.toEqual(await shas(large, 'head2'))
   })
+})
+
+it('never shares a cached diff between two people on one browser', async () => {
+  const keyFor = (id: string) => {
+    session.value = { signedIn: true, providers: [], member: { id, name: id } }
+    return createRequestSource(ref).key()
+  }
+  expect(await keyFor('ada')).not.toBe(await keyFor('zoe'))
 })
 
 it('routes to a repo inside GitLab subgroups and back', async () => {

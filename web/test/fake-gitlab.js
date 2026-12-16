@@ -4,8 +4,15 @@ const sha = n => String(n).repeat(40).slice(0, 40);
 
 // A GitLab that keeps just enough state to sign in, review one request, merge it and run pipelines.
 // `request` overrides the default request: { title, description, files, commits }.
-export async function startFakeGitLab({ port = 0, user = { id: 7, username: 'ada', name: 'Ada' }, pipelineMs = 0, request = {} } = {}) {
+// `access` is each person's GitLab role on team/app: 30 may merge, 20 may read, 0 is a stranger.
+export const PEOPLE = [{ id: 7, username: 'ada', name: 'Ada', access: 30 }, { id: 8, username: 'sam', name: 'Sam', access: 30 },
+  { id: 9, username: 'zoe', name: 'Zoe', access: 0 }];
+
+// With `consent`, signing in shows a page to pick a person or cancel, instead of approving at once.
+export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, consent = false } = {}) {
+  const user = PEOPLE[0];
   const state = {
+    person: user, people: structuredClone(PEOPLE), sessions: new Map(), refreshes: 0,
     merged: false, branches: { dev: sha('d'), prd: sha('e') }, pipelines: { [sha('a')]: -Infinity, [sha('d')]: -Infinity },
     head: sha('a'), tokens: 0, mergeStatus: 'mergeable',
     files: request.files || [
@@ -16,6 +23,12 @@ export async function startFakeGitLab({ port = 0, user = { id: 7, username: 'ada
     ],
   };
   const codes = new Map();
+  // Like GitLab: each refresh token works once, and using it again is refused.
+  const grant = person => {
+    const n = ++state.tokens;
+    state.sessions.set(`token-${n}`, person); state.sessions.set(`refresh-${n}`, person);
+    return { access_token: `token-${n}`, refresh_token: `refresh-${n}`, expires_in: 7200 };
+  };
   const row = () => ({ iid: 12, title: request.title || 'Fix cart totals', description: request.description ?? 'Totals ignored the discount.',
     web_url: `${url}/team/app/-/merge_requests/12`, source_branch: 'fix/cart', target_branch: 'dev', sha: state.head,
     diff_refs: { base_sha: sha('b'), head_sha: state.head, start_sha: sha('d') }, draft: false,
@@ -37,19 +50,40 @@ export async function startFakeGitLab({ port = 0, user = { id: 7, username: 'ada
       send(rows.slice((page - 1) * size, page * size), 200, { 'x-next-page': page * size < rows.length ? String(page + 1) : '' });
     };
     if (path === '/oauth/authorize') {
-      const code = `code-${codes.size}`; codes.set(code, true);
-      const back = new URL(at.searchParams.get('redirect_uri'));
-      back.searchParams.set('code', code); back.searchParams.set('state', at.searchParams.get('state'));
+      const back = new URL(at.searchParams.get('redirect_uri')), as = at.searchParams.get('as');
+      back.searchParams.set('state', at.searchParams.get('state'));
+      if (consent && !as) {
+        const link = who => { const to = new URL(at); to.searchParams.set('as', who); return `${to.pathname}${to.search}`.replaceAll('&', '&amp;'); };
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        return res.end(`<!doctype html><title>Pretend GitLab</title><style>body{font:16px/1.8 system-ui;max-width:24rem;margin:15vh auto}</style>
+          <h1>Pretend GitLab</h1><p>Weaver wants to use your account.</p>${state.people.map(p => `<p><a href="${link(p.username)}">Authorize as ${p.name}</a>${p.access ? '' : ' (no access to team/app)'}</p>`).join('')}
+          <p><a href="${link('nobody')}">Cancel</a></p>`);
+      }
+      if (as === 'nobody' || state.deny) back.searchParams.set('error', 'access_denied');
+      else {
+        const code = `code-${codes.size}`; codes.set(code, as || state.person.username);
+        back.searchParams.set('code', code);
+      }
       res.writeHead(302, { Location: back.href }); return res.end();
     }
-    if (path === '/oauth/token') return codes.delete(new URLSearchParams(body).get('code'))
-      ? send({ access_token: `token-${++state.tokens}`, refresh_token: 'refresh', expires_in: 7200 }) : send({ error: 'invalid_grant' }, 400);
-    if (!/^Bearer token-/.test(req.headers.authorization || '')) return send({ message: '401 Unauthorized' }, 401);
+    if (path === '/expire') { state.sessions.clear(); return send({ expired: true }); }
+    if (path === '/oauth/token') {
+      if (state.down) return send({ error: 'server_error' }, 503);
+      const form = new URLSearchParams(body), refresh = form.get('refresh_token');
+      if (refresh) state.refreshes++;
+      const username = refresh ? state.sessions.get(refresh) : codes.get(form.get('code'));
+      state.sessions.delete(refresh); codes.delete(form.get('code'));
+      return username ? send(grant(username)) : send({ error: 'invalid_grant' }, 400);
+    }
+    const token = (req.headers.authorization || '').replace('Bearer ', '');
+    const me = token.startsWith('token-') && state.people.find(p => p.username === state.sessions.get(token));
+    if (!me) return send({ message: '401 Unauthorized' }, 401);
 
     const api = path.replace('/api/v4', ''), mr = '/projects/team%2Fapp/merge_requests';
-    if (api === '/user') return send(user);
-    if (api === '/projects') return send([{ path_with_namespace: 'team/app', visibility: 'private', last_activity_at: '2026-12-16T09:00:00Z' }]);
-    if (api === '/projects/team%2Fapp') return send({ id: 1 });
+    if (api === '/user') return send(me);
+    if (path.includes('team%2Fapp') && !me.access) return send({ message: '404 Project Not Found' }, 404);
+    if (api === '/projects') return send(!me.access ? [] : [{ path_with_namespace: 'team/app', visibility: 'private', last_activity_at: '2026-12-16T09:00:00Z' }]);
+    if (api === '/projects/team%2Fapp') return send({ id: 1, permissions: { project_access: null, group_access: { access_level: me.access } } });
     if (api === mr && req.method === 'POST') { state.promotion = { title: JSON.parse(body).title, merged: false }; return send(promotionRow(), 201); }
     if (api === mr) return send([row(), ...(state.promotion ? [promotionRow()] : [])].filter(r => r.state === 'opened'));
     if (api === `${mr}/13` && state.promotion) return send(promotionRow());

@@ -1,7 +1,8 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { createSession, sessionFor, createRun, transition } from './store.js';
 import { bearer, cookie, digest, randomToken, readCookie, requireSameOrigin, safeEqual, tokenCipher } from './security.js';
-import { api, branchSHA, checks, compareBranches, exchangeCode, getFile, getRequest, getReview, listRepositories, listRequests, oauthURL, providerUser } from './providers.js';
+import { saveAccount } from './accounts.js';
+import { accessTo, api, branchSHA, checks, compareBranches, exchangeCode, getFile, getRequest, getReview, listRepositories, listRequests, oauthURL, PROVIDER_NAME, providerUser } from './providers.js';
 import { makeEngine } from './engine.js';
 import { deliveryId, verifyWebhook } from './webhooks.js';
 
@@ -10,14 +11,11 @@ export function createApp({ db, env, staticFile, defer = task => queueMicrotask(
     baseURL: env.BASE_URL || 'http://localhost:3333',
     github: { clientId: env.GITHUB_CLIENT_ID, clientSecret: env.GITHUB_CLIENT_SECRET, webhookSecret: env.GITHUB_WEBHOOK_SECRET },
     gitlab: { url: env.GITLAB_URL, clientId: env.GITLAB_CLIENT_ID, clientSecret: env.GITLAB_CLIENT_SECRET, webhookSecret: env.GITLAB_WEBHOOK_SECRET },
-    bootstrapCode: env.BOOTSTRAP_CODE || '',
   };
   if (!['http:', 'https:'].includes(new URL(config.baseURL).protocol)) throw new Error('Invalid BASE_URL');
   if (new URL(config.baseURL).protocol !== 'https:' && new URL(config.baseURL).hostname !== 'localhost') throw new Error('Hosted BASE_URL must use HTTPS');
   const cipher = tokenCipher(env.TOKEN_ENCRYPTION_KEY);
-  if (!db.prepare('SELECT 1 FROM members LIMIT 1').get() && config.bootstrapCode.length < 16)
-    throw new Error('Set BOOTSTRAP_CODE to a random value of at least 16 characters before creating the workspace');
-  const ctx = { db, cipher, config };
+  const ctx = { db, cipher, config, access: new Map() };
   const engine = makeEngine(ctx);
   const secure = new URL(config.baseURL).protocol === 'https:';
 
@@ -53,15 +51,40 @@ function mutation(req, user) {
   requireSameOrigin(req, config.baseURL);
   if (!safeEqual(digest(req.headers['x-csrf-token'] || ''), user.csrf_hash)) throw problem('Invalid session token', 403);
 }
-function watched(provider, repo) { return db.prepare('SELECT 1 FROM watches WHERE provider=? AND path=?').get(provider, repo); }
-function requireWatch(provider, repo) {
-  if (!['github','gitlab'].includes(provider) || !watched(provider, repo)) throw problem('Repository is not watched in this workspace', 404);
+// Who may see a repository is the provider's decision, made on every call with the person's own account.
+// This only keeps a malformed path from reaching it.
+function requireRepo(provider, repo) {
+  const parts = String(repo || '').split('/');
+  if (!['github','gitlab'].includes(provider) || parts.length < 2 || (provider === 'github' && parts.length > 2)
+    || parts.some(part => !/^[\w.-]+$/.test(part) || /^\.+$/.test(part))) throw problem('Repository not found', 404);
 }
-function requireAdmin(user) { if (user.role !== 'admin') throw problem('Only workspace admins can do this', 403); }
-function runView(run) {
+function configured(provider) {
+  if (!['github','gitlab'].includes(provider) || !config[provider].clientId || !config[provider].clientSecret)
+    throw problem('This provider is not configured', 400);
+  return provider;
+}
+function followsOf(user) { return db.prepare('SELECT provider,path FROM follows WHERE member_id=? ORDER BY path').all(user.id); }
+// Providers this person has to connect again, or for the first time, before their repositories work.
+function lostAccounts(user) {
+  const accounts = db.prepare('SELECT provider,expires_at,refresh_token FROM identities WHERE member_id=?').all(user.id);
+  const working = accounts.filter(a => a.refresh_token || a.expires_at == null || a.expires_at > Date.now()).map(a => a.provider);
+  return [...new Set([...accounts, ...followsOf(user)].map(row => row.provider))].filter(provider => !working.includes(provider));
+}
+async function visibleRun(user, id) {
+  const run = db.prepare('SELECT * FROM runs WHERE id=?').get(id);
+  const level = run && (run.started_by === user.id ? 'merge' : await accessTo(ctx, user.id, run.provider, run.repo));
+  if (!level) throw problem('Run not found', 404);
+  return { run, canManage: level === 'merge' };
+}
+async function managedRun(user, id) {
+  const { run, canManage } = await visibleRun(user, id);
+  if (!canManage) throw problem('Only someone who can merge to this repository can do this', 403);
+  return run;
+}
+function runView(run, canManage = true) {
   const events = db.prepare('SELECT at,state,message FROM run_events WHERE run_id=? ORDER BY id').all(run.id);
   const starter = db.prepare('SELECT name FROM members WHERE id=?').get(run.started_by);
-  return { ...run, events, startedByName: starter?.name || 'Former member' };
+  return { ...run, canManage, events, startedByName: starter?.name || 'Former member' };
 }
 
 async function route(req, res) {
@@ -80,119 +103,98 @@ async function route(req, res) {
     if (result.changes) {
       let payload; try { payload = JSON.parse(raw); } catch { throw problem('Invalid webhook payload'); }
       const repo = provider === 'github' ? payload.repository?.full_name : payload.project?.path_with_namespace;
-      if (repo && watched(provider, repo)) db.prepare("UPDATE runs SET next_check_at=? WHERE provider=? AND repo=? AND state NOT IN ('done','failed','stopped','needs_confirmation')")
+      if (repo) db.prepare("UPDATE runs SET next_check_at=? WHERE provider=? AND repo=? AND state NOT IN ('done','failed','stopped','needs_confirmation')")
         .run(Date.now(), provider, repo);
       defer(() => engine.due().catch(console.error));
     }
     return send(res, 202, { accepted: true });
   }
 
+  const begin = (provider, memberId, returnTo) => {
+    for (const table of ['oauth_states', 'desktop_logins']) db.prepare(`DELETE FROM ${table} WHERE expires_at<?`).run(Date.now());
+    const state = randomToken(), nonce = randomToken(), verifier = randomToken(), expires = Date.now() + 600_000;
+    db.prepare('INSERT INTO oauth_states VALUES(?,?,?,?,?,?,?)').run(digest(state), digest(nonce), provider, memberId, returnTo, verifier, expires);
+    return { state, expires, url: oauthURL(provider, config, state, verifier),
+      headers: { 'Set-Cookie': cookie('weaver_oauth', nonce, { maxAge: 600, secure }) } };
+  };
   if (path === '/auth/start' && req.method === 'POST') {
     requireSameOrigin(req, config.baseURL);
     const input = JSON.parse((await bodyOf(req)).toString('utf8'));
-    const provider = input.provider;
-    if (!['github','gitlab'].includes(provider) || !config[provider].clientId || !config[provider].clientSecret)
-      throw problem('This provider is not configured', 400);
-    const existing = sessionFor(db, readCookie(req, 'weaver_session'));
-    const state = randomToken(), nonce = randomToken(), verifier = randomToken();
-    const invitation = String(input.invite || '').trim();
-    if (!db.prepare('SELECT 1 FROM members LIMIT 1').get() && !invitation)
-      throw problem('Enter your bootstrap code to create the workspace.', 400);
-    // The bootstrap code is accepted only while no member exists.
-    if (!existing && invitation && !safeEqual(invitation, config.bootstrapCode)) {
-      const invite = db.prepare('SELECT 1 FROM invites WHERE token_hash=? AND used_by IS NULL AND expires_at>?').get(digest(invitation), Date.now());
-      if (!invite) throw problem('Invitation is invalid or expired', 403);
-    }
-    if (!existing && !invitation) {
-      // Existing connected identities may sign in without another invitation.
-    }
-    db.prepare('INSERT INTO oauth_states VALUES(?,?,?,?,?,?,?)').run(digest(state), digest(nonce), provider,
-      existing?.id || null, invitation ? digest(invitation) : null, verifier, Date.now() + 600_000);
-    return send(res, 200, { url: oauthURL(provider, config, state, verifier) },
-      { 'Set-Cookie': cookie('weaver_oauth', nonce, { maxAge: 600, secure }) });
+    const returnTo = /^#\/[\x21-\x7e]{0,500}$/.test(input.returnTo) ? input.returnTo : '';
+    // Signed in already: this connects the account to the same person.
+    const { url, headers } = begin(configured(input.provider), sessionFor(db, readCookie(req, 'weaver_session'))?.id || null, returnTo);
+    return send(res, 200, { url }, headers);
   }
 
   // The desktop app opens this in the browser. It holds the verifier behind `challenge`, so only it can redeem the code.
   if (path === '/auth/desktop' && req.method === 'GET') {
-    const provider = url.searchParams.get('provider'), challenge = url.searchParams.get('challenge') || '';
-    if (!['github','gitlab'].includes(provider) || !config[provider].clientId || !config[provider].clientSecret)
-      throw problem('This provider is not configured', 400);
+    const provider = configured(url.searchParams.get('provider')), challenge = url.searchParams.get('challenge') || '';
     if (!/^[\w-]{43}$/.test(challenge)) throw problem('Start sign-in from the Weaver app');
-    const state = randomToken(), nonce = randomToken(), verifier = randomToken(), expires = Date.now() + 600_000;
-    db.prepare('DELETE FROM desktop_logins WHERE expires_at<?').run(Date.now());
-    db.prepare('INSERT INTO oauth_states VALUES(?,?,?,?,?,?,?)').run(digest(state), digest(nonce), provider, null, null, verifier, expires);
-    db.prepare('INSERT INTO desktop_logins(state_hash,challenge,expires_at) VALUES(?,?,?)').run(digest(state), challenge, expires);
-    return redirect(res, oauthURL(provider, config, state, verifier), { 'Set-Cookie': cookie('weaver_oauth', nonce, { maxAge: 600, secure }) });
+    const started = begin(provider, null, '');
+    db.prepare('INSERT INTO desktop_logins(state_hash,challenge,provider,expires_at) VALUES(?,?,?,?)').run(digest(started.state), challenge, provider, started.expires);
+    return redirect(res, started.url, started.headers);
   }
+  // Nothing is saved until the app that asked comes back here: a link opened in someone else's browser connects nothing.
   if (path === '/auth/desktop/token' && req.method === 'POST') {
     const input = JSON.parse((await bodyOf(req)).toString('utf8'));
     const row = db.prepare('SELECT * FROM desktop_logins WHERE code_hash=? AND expires_at>?').get(digest(String(input.code || '')), Date.now());
     if (row) db.prepare('DELETE FROM desktop_logins WHERE state_hash=?').run(row.state_hash);
     const challenge = createHash('sha256').update(String(input.verifier || '')).digest('base64url');
     if (!row || !safeEqual(row.challenge, challenge)) throw problem('Sign-in expired. Try again.', 403);
-    return send(res, 200, { token: createSession(db, row.member_id).token });
+    const user = sessionFor(db, bearer(req));
+    const memberId = saveAccount(ctx, row.provider, JSON.parse(cipher.decrypt(row.account)), user?.id);
+    ctx.access.clear();
+    return send(res, 200, { token: user ? null : createSession(db, memberId).token });
   }
 
   const callback = path.match(/^\/auth\/(github|gitlab)\/callback$/);
   if (callback && req.method === 'GET') {
-    const provider = callback[1], state = url.searchParams.get('state'), code = url.searchParams.get('code');
-    const row = state && db.prepare('SELECT * FROM oauth_states WHERE state_hash=? AND provider=? AND expires_at>?')
-      .get(digest(state), provider, Date.now());
-    if (!row || !code || !safeEqual(row.nonce_hash, digest(readCookie(req, 'weaver_oauth') || '')))
-      throw problem('Sign-in expired. Try again.', 403);
+    const provider = callback[1], name = PROVIDER_NAME[provider], code = url.searchParams.get('code');
+    const row = db.prepare('SELECT * FROM oauth_states WHERE state_hash=? AND provider=?').get(digest(url.searchParams.get('state') || ''), provider);
+    const spent = cookie('weaver_oauth', '', { maxAge: 0, secure });
+    // Another browser's link, or one too old to know where it came from.
+    if (!row || !safeEqual(row.nonce_hash, digest(readCookie(req, 'weaver_oauth') || ''))) return redirect(res, '/?auth=expired');
     db.prepare('DELETE FROM oauth_states WHERE state_hash=?').run(row.state_hash);
-    const tokens = await exchangeCode(provider, config, code, row.verifier);
-    const person = await providerUser(provider, tokens.access_token, config);
     const desktop = db.prepare('SELECT 1 FROM desktop_logins WHERE state_hash=?').get(row.state_hash);
-    const existingIdentity = db.prepare('SELECT member_id FROM identities WHERE provider=? AND provider_id=?').get(provider, person.id);
-    let memberId = row.member_id || existingIdentity?.member_id;
-    if (row.member_id && existingIdentity && existingIdentity.member_id !== row.member_id)
-      throw problem('That provider identity belongs to another workspace member', 409);
-    if (!memberId) {
-      const count = db.prepare('SELECT COUNT(*) AS n FROM members').get().n;
-      if (!row.invite_hash) throw problem(desktop ? `This account is not in the workspace yet. Join at ${config.baseURL} with your invitation, then sign in from the app again.`
-        : 'An invitation is required to join this workspace', 403);
-      if (!count) {
-        if (!safeEqual(row.invite_hash, digest(config.bootstrapCode))) throw problem('Invalid bootstrap code', 403);
-      } else {
-        const invite = db.prepare('SELECT * FROM invites WHERE token_hash=? AND used_by IS NULL AND expires_at>?').get(row.invite_hash, Date.now());
-        if (!invite) throw problem('Invitation is invalid or expired', 403);
-      }
-      memberId = randomUUID();
-      db.prepare('INSERT INTO members VALUES(?,?,?,?)').run(memberId, person.name, count ? 'member' : 'admin', Date.now());
-      if (count) db.prepare('UPDATE invites SET used_by=? WHERE token_hash=?').run(memberId, row.invite_hash);
+    const stop = (reason, title, text) => {
+      if (!desktop) return redirect(res, `/?auth=${reason}${row.return_to}`, { 'Set-Cookie': spent });
+      db.prepare('DELETE FROM desktop_logins WHERE state_hash=?').run(row.state_hash);
+      return page(res, 200, title, text, { href: `weaver://auth?error=${reason}`, label: 'Open Weaver' });
+    };
+    if (url.searchParams.get('error') === 'access_denied') return stop('cancelled', 'Cancelled', `Weaver was not given access to ${name}. You can close this tab.`);
+    if (row.expires_at < Date.now()) return stop('expired', 'That took too long', 'Go back to Weaver and try again.');
+    let account, memberId;
+    try {
+      if (!code) throw new Error(`${name} sent no code: ${url.searchParams.get('error')}`);
+      const tokens = await exchangeCode(provider, config, code, row.verifier);
+      account = { tokens, person: await providerUser(provider, tokens.access_token, config) };
+      if (!desktop) memberId = saveAccount(ctx, provider, account, row.member_id);
+    } catch (error) {
+      if (error.status === 409) return stop('busy');
+      console.error('Sign-in failed:', error);
+      return stop('failed', 'Could not sign in', `${name} did not complete the sign-in. Go back to Weaver and try again.`);
     }
-    const priorProvider = db.prepare('SELECT provider_id FROM identities WHERE provider=? AND member_id=?').get(provider, memberId);
-    if (priorProvider && priorProvider.provider_id !== person.id) {
-      const active = db.prepare("SELECT 1 FROM runs WHERE started_by=? AND provider=? AND state NOT IN ('done','failed','stopped','needs_confirmation') LIMIT 1")
-        .get(memberId, provider);
-      if (active) throw problem('Finish or stop your active runs before switching provider accounts', 409);
-      db.prepare('DELETE FROM identities WHERE provider=? AND member_id=?').run(provider, memberId);
-    }
-    db.prepare(`INSERT INTO identities(provider,provider_id,member_id,login,access_token,refresh_token,expires_at)
-      VALUES(?,?,?,?,?,?,?) ON CONFLICT(provider,provider_id) DO UPDATE SET
-      login=excluded.login,access_token=excluded.access_token,refresh_token=excluded.refresh_token,expires_at=excluded.expires_at`)
-      .run(provider, person.id, memberId, person.login, cipher.encrypt(tokens.access_token),
-        cipher.encrypt(tokens.refresh_token), tokens.expires_in ? Date.now() + tokens.expires_in * 1000 : null);
     if (desktop) {
-      const code = randomToken();
-      db.prepare('UPDATE desktop_logins SET code_hash=?,member_id=?,expires_at=? WHERE state_hash=?')
-        .run(digest(code), memberId, Date.now() + 120_000, row.state_hash);
-      return page(res, 200, 'Signed in', 'You can close this tab and go back to Weaver.', { href: `weaver://auth?code=${code}`, label: 'Open Weaver' });
+      const handoff = randomToken();
+      db.prepare('UPDATE desktop_logins SET code_hash=?,account=?,expires_at=? WHERE state_hash=?')
+        .run(digest(handoff), cipher.encrypt(JSON.stringify(account)), Date.now() + 120_000, row.state_hash);
+      return page(res, 200, `${name} approved`, 'You can close this tab and go back to Weaver.', { href: `weaver://auth?code=${handoff}`, label: 'Open Weaver' });
     }
+    ctx.access.clear();
+    db.prepare('DELETE FROM sessions WHERE token_hash=?').run(digest(readCookie(req, 'weaver_session') || ''));
     const session = createSession(db, memberId);
-    return redirect(res, '/', { 'Set-Cookie': [cookie('weaver_session', session.token, { secure }),
-      cookie('weaver_csrf', session.csrf, { secure }), cookie('weaver_oauth', '', { maxAge: 0, secure })] });
+    return redirect(res, `/${row.return_to}`, { 'Set-Cookie': [cookie('weaver_session', session.token, { secure }),
+      cookie('weaver_csrf', session.csrf, { secure }), spent] });
   }
 
   if (!path.startsWith('/api/')) throw problem('Not found', 404);
   if (path === '/api/bootstrap' && req.method === 'GET') {
     const user = sessionFor(db, bearer(req) || readCookie(req, 'weaver_session'));
     const providers = ['github','gitlab'].filter(p => config[p].clientId && config[p].clientSecret);
-    if (!user) return send(res, 200, { signedIn: false, providers, firstMember: !db.prepare('SELECT 1 FROM members LIMIT 1').get() });
-    const identities = db.prepare('SELECT provider,login,expires_at FROM identities WHERE member_id=?').all(user.id);
-    return send(res, 200, { signedIn: true, csrf: await csrfFor(req), member: { id: user.id, name: user.name, role: user.role }, providers, identities,
-      watches: db.prepare('SELECT provider,path FROM watches ORDER BY path').all() });
+    if (!user) return send(res, 200, { signedIn: false, providers });
+    const identities = db.prepare('SELECT provider,login FROM identities WHERE member_id=?').all(user.id);
+    return send(res, 200, { signedIn: true, csrf: await csrfFor(req), member: { id: user.id, name: user.name }, providers, identities,
+      watches: followsOf(user), reconnect: lostAccounts(user) });
   }
   const user = member(req);
   if (path === '/api/repositories' && req.method === 'GET') {
@@ -207,39 +209,33 @@ async function route(req, res) {
     db.prepare('DELETE FROM sessions WHERE token_hash=?').run(digest(bearer(req) || readCookie(req, 'weaver_session')));
     return send(res, 200, { ok: true }, { 'Set-Cookie': [cookie('weaver_session', '', { maxAge: 0, secure }), cookie('weaver_csrf', '', { maxAge: 0, secure })] });
   }
-  if (path === '/api/invites' && req.method === 'POST') {
-    mutation(req, user); requireAdmin(user);
-    const code = randomToken();
-    db.prepare('INSERT INTO invites VALUES(?,?,?,?)').run(digest(code), user.id, null, Date.now() + 7 * 86_400_000);
-    return send(res, 201, { code, expiresAt: Date.now() + 7 * 86_400_000 });
-  }
   if (path === '/api/watches' && req.method === 'POST') {
-    mutation(req, user); requireAdmin(user);
+    mutation(req, user);
     const input = JSON.parse((await bodyOf(req)).toString('utf8'));
     const provider = input.provider, repo = String(input.repo || '').trim();
-    if (!['github','gitlab'].includes(provider) || !/^[\w.-]+\/[\w./-]+$/.test(repo) || repo.includes('..')) throw problem('Enter a valid owner/repository path');
+    requireRepo(provider, repo);
     await api(db, cipher, config, user.id, provider, provider === 'github' ? `/repos/${repo}` : `/projects/${encodeURIComponent(repo)}`);
-    db.prepare('INSERT OR IGNORE INTO watches VALUES(?,?,?,?,?)').run(randomUUID(), provider, repo, user.id, Date.now());
+    db.prepare('INSERT OR IGNORE INTO follows VALUES(?,?,?)').run(user.id, provider, repo);
     return send(res, 201, { provider, repo });
   }
   if (path === '/api/watches' && req.method === 'DELETE') {
-    mutation(req, user); requireAdmin(user);
+    mutation(req, user);
     const input = JSON.parse((await bodyOf(req)).toString('utf8'));
-    db.prepare('DELETE FROM watches WHERE provider=? AND path=?').run(input.provider, input.repo);
+    db.prepare('DELETE FROM follows WHERE member_id=? AND provider=? AND path=?').run(user.id, input.provider, input.repo);
     return send(res, 200, { ok: true });
   }
   if (path === '/api/requests' && req.method === 'GET') {
-    const watches = db.prepare('SELECT provider,path FROM watches ORDER BY path').all();
+    const watches = followsOf(user);
     const identities = new Set(db.prepare('SELECT provider FROM identities WHERE member_id=?').all(user.id).map(x => x.provider));
     const results = await Promise.all(watches.filter(w => identities.has(w.provider)).map(async w => {
       try { return { items: await listRequests(ctx, user.id, w.provider, w.path) }; }
-      catch (error) { return { error: `${w.path}: ${error.message}` }; }
+      catch (error) { return error.reconnect ? {} : { error: `${w.path}: ${error.message}` }; }
     }));
-    return send(res, 200, { items: results.flatMap(x => x.items || []), errors: results.flatMap(x => x.error ? [x.error] : []), verifiedAt: Date.now() });
+    return send(res, 200, { items: results.flatMap(x => x.items || []), errors: results.flatMap(x => x.error ? [x.error] : []), reconnect: lostAccounts(user), verifiedAt: Date.now() });
   }
   if ((path === '/api/review' || path === '/api/status') && req.method === 'GET') {
     const provider = url.searchParams.get('provider'), repo = url.searchParams.get('repo'), number = Number(url.searchParams.get('number'));
-    requireWatch(provider, repo);
+    requireRepo(provider, repo);
     if (!Number.isSafeInteger(number) || number <= 0) throw problem('Invalid request number');
     const item = await getRequest(ctx, user.id, provider, repo, number);
     if (path === '/api/review') return send(res, 200, await getReview(ctx, user.id, item));
@@ -248,13 +244,13 @@ async function route(req, res) {
   if (path === '/api/file' && req.method === 'GET') {
     const provider = url.searchParams.get('provider'), repo = url.searchParams.get('repo');
     const file = url.searchParams.get('path') || '', ref = url.searchParams.get('ref') || '';
-    requireWatch(provider, repo);
+    requireRepo(provider, repo);
     if (!file || file.split('/').some(part => part === '..' || part === '.') || !/^[0-9a-f]{40,64}$/.test(ref)) throw problem('Invalid file');
     return send(res, 200, { content: await getFile(ctx, user.id, provider, repo, file, ref) });
   }
   if (path === '/api/preview' && req.method === 'GET') {
     const provider = url.searchParams.get('provider'), repo = url.searchParams.get('repo'), number = Number(url.searchParams.get('number'));
-    requireWatch(provider, repo);
+    requireRepo(provider, repo);
     const item = await getRequest(ctx, user.id, provider, repo, number);
     if (item.target !== 'dev') throw problem('Production promotion requires a request targeting dev');
     const [devSHA, prodSHA] = await Promise.all(['dev','prd'].map(b => branchSHA(ctx, user.id, provider, repo, b)));
@@ -263,27 +259,30 @@ async function route(req, res) {
   }
   const runPreview = path.match(/^\/api\/runs\/([a-f\d-]+)\/preview$/);
   if (runPreview && req.method === 'GET') {
-    const run = db.prepare('SELECT * FROM runs WHERE id=?').get(runPreview[1]);
-    if (!run || run.destination !== 'prod' || !run.merged_sha) throw problem('Production preview is unavailable for this run', 404);
-    if (run.started_by !== user.id && user.role !== 'admin') throw problem('Only the shipper or an admin can review this run', 403);
+    const run = await managedRun(user, runPreview[1]);
+    if (run.destination !== 'prod' || !run.merged_sha) throw problem('Production preview is unavailable for this run', 404);
     const [devSHA, prodSHA] = await Promise.all(['dev','prd'].map(b => branchSHA(ctx, user.id, run.provider, run.repo, b)));
     const comparison = await compareBranches(ctx, user.id, run.provider, run.repo, 'prd', 'dev');
     return send(res, 200, { devSHA, prodSHA, ridingCommits: comparison.commits, aheadBy: comparison.aheadBy, verifiedAt: Date.now() });
   }
   if (path === '/api/runs' && req.method === 'GET') {
-    return send(res, 200, { runs: db.prepare('SELECT * FROM runs ORDER BY created_at DESC LIMIT 100').all().map(runView) });
+    const levels = new Map(await Promise.all(followsOf(user).map(async ({ provider, path }) =>
+      [`${provider}:${path}`, await accessTo(ctx, user.id, provider, path).catch(() => null)])));
+    const open = [...levels].filter(([, level]) => level).map(([key]) => key);
+    const rows = db.prepare(`SELECT * FROM runs WHERE started_by=? OR provider||':'||repo IN (SELECT value FROM json_each(?))
+      ORDER BY created_at DESC LIMIT 100`).all(user.id, JSON.stringify(open));
+    return send(res, 200, { runs: rows.map(run => runView(run, run.started_by === user.id || levels.get(`${run.provider}:${run.repo}`) === 'merge')), reconnect: lostAccounts(user) });
   }
   const runRoute = path.match(/^\/api\/runs\/([a-f\d-]+)$/);
   if (runRoute && req.method === 'GET') {
-    const run = db.prepare('SELECT * FROM runs WHERE id=?').get(runRoute[1]);
-    if (!run) throw problem('Run not found', 404);
-    return send(res, 200, runView(run));
+    const { run, canManage } = await visibleRun(user, runRoute[1]);
+    return send(res, 200, runView(run, canManage));
   }
   if (path === '/api/runs' && req.method === 'POST') {
     mutation(req, user);
     const input = JSON.parse((await bodyOf(req)).toString('utf8'));
     const { provider, repo } = input, number = Number(input.number);
-    requireWatch(provider, repo);
+    requireRepo(provider, repo);
     if (!Number.isSafeInteger(number) || number <= 0 || !['dev','prod'].includes(input.destination)) throw problem('Invalid ship request');
     const item = await getRequest(ctx, user.id, provider, repo, number);
     if (item.state !== 'open' && item.state !== 'opened') throw problem('The request is no longer open', 409);
@@ -310,9 +309,7 @@ async function route(req, res) {
   const stopRoute = path.match(/^\/api\/runs\/([a-f\d-]+)\/stop$/);
   if (stopRoute && req.method === 'POST') {
     mutation(req, user);
-    const run = db.prepare('SELECT * FROM runs WHERE id=?').get(stopRoute[1]);
-    if (!run) throw problem('Run not found', 404);
-    if (run.started_by !== user.id && user.role !== 'admin') throw problem('Only the shipper or an admin can stop this run', 403);
+    const run = await managedRun(user, stopRoute[1]);
     if (['done','failed','stopped','needs_confirmation'].includes(run.state)) throw problem('This run has already ended', 409);
     db.prepare('UPDATE runs SET stop_requested=1,next_check_at=? WHERE id=?').run(Date.now(), run.id);
     defer(() => engine.due().catch(console.error));
@@ -321,8 +318,8 @@ async function route(req, res) {
   const confirmRoute = path.match(/^\/api\/runs\/([a-f\d-]+)\/confirm$/);
   if (confirmRoute && req.method === 'POST') {
     mutation(req, user);
-    const run = db.prepare('SELECT * FROM runs WHERE id=?').get(confirmRoute[1]);
-    if (!run || !['needs_confirmation','failed'].includes(run.state) || run.destination !== 'prod' || !run.merged_sha || run.promotion_sha || run.stop_requested)
+    const run = await managedRun(user, confirmRoute[1]);
+    if (!['needs_confirmation','failed'].includes(run.state) || run.destination !== 'prod' || !run.merged_sha || run.promotion_sha || run.stop_requested)
       throw problem('This run cannot resume production promotion', 409);
     if (run.started_by !== user.id) throw problem('The original shipper must reconfirm with their provider identity', 403);
     const input = JSON.parse((await bodyOf(req)).toString('utf8'));
@@ -349,10 +346,9 @@ async function route(req, res) {
   const recheckRoute = path.match(/^\/api\/runs\/([a-f\d-]+)\/recheck$/);
   if (recheckRoute && req.method === 'POST') {
     mutation(req, user);
-    const run = db.prepare('SELECT * FROM runs WHERE id=?').get(recheckRoute[1]);
-    if (!run || run.state !== 'failed' || !run.merged_sha || (run.destination === 'prod' && !run.promotion_sha))
+    const run = await managedRun(user, recheckRoute[1]);
+    if (run.state !== 'failed' || !run.merged_sha || (run.destination === 'prod' && !run.promotion_sha))
       throw problem('This run has no completed merge to recheck', 409);
-    if (run.started_by !== user.id && user.role !== 'admin') throw problem('Only the shipper or an admin can recheck this run', 403);
     const branch = run.destination === 'prod' ? 'prd' : run.target;
     const expected = run.destination === 'prod' ? run.promotion_sha : run.merged_sha;
     const actual = await branchSHA(ctx, user.id, run.provider, run.repo, branch);
@@ -375,6 +371,7 @@ async function csrfFor(req) {
 
   return {
     due: () => engine.due(),
+    forgetAccess: () => ctx.access.clear(),
     async handle(req, res) {
       try { await route(req, res); }
       catch (error) {
@@ -383,7 +380,7 @@ async function csrfFor(req) {
         const message = status === 500 ? 'Unexpected server error' : error.message;
         // People land on these two in a browser tab, not through the app's own requests.
         if (req.method === 'GET' && req.url.startsWith('/auth/')) return page(res, status, 'Could not sign in', message);
-        send(res, status, { error: message, signedOut: error.signedOut });
+        send(res, status, { error: message, signedOut: error.signedOut, reconnect: error.reconnect });
       }
     },
   };

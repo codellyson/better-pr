@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { SCHEMA } from '../src/schema.js';
+import { migrate } from '../src/schema.js';
 import { createApp } from '../src/app.js';
 import { assets } from './assets.generated.js';
 
@@ -8,6 +8,7 @@ const contentType = name => name.endsWith('.css') ? 'text/css; charset=utf-8' : 
 
 function database(sql) {
   return {
+    exec(query) { sql.exec(query); },
     prepare(query) {
       return {
         get(...values) { return sql.exec(query, ...values).next().value; },
@@ -56,8 +57,8 @@ export class WeaverWorkspace extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     ctx.blockConcurrencyWhile(async () => {
-      ctx.storage.sql.exec(SCHEMA);
       this.db = database(ctx.storage.sql);
+      ctx.storage.transactionSync(() => migrate(this.db));
       this.app = createApp({
         db: this.db, env,
         staticFile: () => { throw new Error('Static files are served by the Worker'); },

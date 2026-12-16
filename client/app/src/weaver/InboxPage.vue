@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import LoadingState from '../components/LoadingState.vue'
-import type { RequestItem } from './api'
+import type { Provider, RequestItem } from './api'
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import PrStatusIcon from '../components/diff/PrStatusIcon.vue'
@@ -8,7 +8,7 @@ import GithubAvatar from '../components/GithubAvatar.vue'
 import { useDocumentTitle } from '../composables/useDocumentTitle'
 import { formatTimeAgo } from '../i18n/time-ago'
 import { routeForRequest } from '../source-routes'
-import { api, messageOf, PROVIDER_NAME, requestMark } from './api'
+import { api, messageOf, reportLost, requestMark } from './api'
 import AppNav from './AppNav.vue'
 import { isActive, runs } from './runs'
 import { session } from './session'
@@ -25,9 +25,10 @@ const loading = ref(false)
 async function load() {
   loading.value = true
   try {
-    const result = await api<{ items: RequestItem[], errors: string[] }>('/api/requests')
+    const result = await api<{ items: RequestItem[], errors: string[], reconnect: Provider[] }>('/api/requests')
     items.value = result.items
     problems.value = result.errors
+    reportLost(result.reconnect)
   }
   catch (error) {
     problems.value = [messageOf(error)]
@@ -39,11 +40,6 @@ async function load() {
 void load()
 
 const watches = computed(() => session.value?.watches ?? [])
-const unconnected = computed(() => {
-  const connected = session.value?.identities?.map(identity => identity.provider) ?? []
-  return [...new Set(watches.value.map(watch => watch.provider))].filter(provider => !connected.includes(provider))
-})
-
 const isMine = (item: RequestItem) => !!session.value?.identities?.some(identity => identity.provider === item.provider && identity.login === item.author)
 const sections = computed(() => {
   const words = query.value.toLowerCase().split(/\s+/).filter(Boolean)
@@ -73,14 +69,8 @@ const isShipping = (item: RequestItem) => runs.value.some(run => isActive(run) &
     <p v-for="problem in problems" :key="problem" class="text-sm text-error" role="alert">
       {{ problem }}
     </p>
-    <p v-for="provider in unconnected" :key="provider" class="text-sm text-muted">
-      Some watched repositories are on {{ PROVIDER_NAME[provider] }}. <RouterLink to="/workspace" class="text-default underline underline-offset-2">
-        Connect {{ PROVIDER_NAME[provider] }}
-      </RouterLink> to see them.
-    </p>
-
     <LoadingState v-if="!items && loading" text="Loading open requests…" class="py-12" />
-    <UEmpty v-else-if="!watches.length" variant="naked" icon="i-ph-git-pull-request-duotone" title="No repositories yet" class="py-12" description="Pick the repositories your team reviews. Their open requests show up here.">
+    <UEmpty v-else-if="!watches.length" variant="naked" icon="i-ph-git-pull-request-duotone" title="No repositories yet" class="py-12" description="Pick the repositories you review. Their open requests show up here.">
       <template #actions>
         <UButton to="/workspace">
           Add repositories

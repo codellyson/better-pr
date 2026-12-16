@@ -1,68 +1,36 @@
 <script setup lang="ts">
-import type { Provider } from './api'
-import { onScopeDispose, ref } from 'vue'
-import { api, messageOf, PROVIDER_NAME } from './api'
-import { desktopSignIn, isDesktop, onDesktopSignIn } from './desktop'
-import { loadSession, session } from './session'
-
-const invite = ref('')
-const busy = ref<Provider>()
-const error = ref('')
-
-async function signIn(provider: Provider) {
-  if (session.value?.firstMember && !isDesktop && !invite.value.trim()) {
-    error.value = 'Enter your bootstrap code to create the workspace.'
-    return
-  }
-  busy.value = provider
-  error.value = ''
-  try {
-    if (isDesktop)
-      await desktopSignIn(provider)
-    else
-      location.assign((await api<{ url: string }>('/auth/start', 'POST', { provider, invite: invite.value.trim() })).url)
-  }
-  catch (reason) {
-    error.value = messageOf(reason)
-    busy.value = undefined
-  }
-}
-
-if (isDesktop) {
-  const unlisten = onDesktopSignIn((reason) => {
-    busy.value = undefined
-    if (reason)
-      error.value = reason
-    else
-      void loadSession()
-  })
-  onScopeDispose(() => void unlisten.then(stop => stop()))
-}
+import { PROVIDER_NAME } from './api'
+import { cancelConnect, connect, connectError, connecting } from './connect'
+import { isDesktop } from './desktop'
+import { session } from './session'
 </script>
 
 <template>
   <main class="mx-auto max-w-88 flex flex-col gap-5 px-4 pt-[18vh]">
     <div>
       <h1 class="text-xl font-semibold">
-        {{ session?.firstMember && !isDesktop ? 'Create your workspace' : 'Sign in to Weaver' }}
+        Sign in to Weaver
       </h1>
       <p class="mt-1 text-sm text-muted">
         Review merge requests one scope at a time, then ship them.
       </p>
     </div>
 
-    <label v-if="!isDesktop && session?.providers.length" class="flex flex-col gap-1.5 text-sm">
-      <span>{{ session.firstMember ? 'Bootstrap code' : 'Invitation code' }} <span v-if="!session.firstMember" class="text-muted">(only if you're new)</span></span>
-      <UInput v-model="invite" autocomplete="off" />
-    </label>
-
-    <div class="flex flex-col gap-2">
-      <UButton color="neutral" variant="outline"
-        v-for="provider in session?.providers" :key="provider"
+    <div v-if="isDesktop && connecting" class="flex flex-col items-start gap-3 text-sm">
+      <p role="status">
+        Approve Weaver on {{ PROVIDER_NAME[connecting] }} in your browser. This window updates by itself.
+      </p>
+      <UButton color="neutral" variant="outline" @click="cancelConnect()">
+        Cancel
+      </UButton>
+    </div>
+    <div v-else class="flex flex-col gap-2">
+      <UButton
+        v-for="provider in session?.providers" :key="provider" color="neutral" variant="outline"
         class="justify-center"
         :icon="provider === 'gitlab' ? 'i-ph-gitlab-logo-duotone' : 'i-ph-github-logo-duotone'"
-        :disabled="!!busy && !isDesktop" :loading="busy === provider && !isDesktop"
-        @click="signIn(provider)"
+        :disabled="!!connecting" :loading="connecting === provider"
+        @click="connect(provider)"
       >
         Continue with {{ PROVIDER_NAME[provider] }}
       </UButton>
@@ -71,11 +39,8 @@ if (isDesktop) {
       </p>
     </div>
 
-    <p v-if="isDesktop && busy" class="text-sm text-muted" role="status">
-      Finish signing in to {{ PROVIDER_NAME[busy] }} in your browser. This window updates by itself.
-    </p>
-    <p v-if="error" class="text-sm text-error" role="alert">
-      {{ error }}
+    <p v-if="connectError" class="text-sm" role="alert">
+      {{ connectError }}
     </p>
   </main>
 </template>

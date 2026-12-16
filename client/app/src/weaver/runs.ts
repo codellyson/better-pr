@@ -1,6 +1,6 @@
-import type { Run } from './api'
+import type { Provider, Run } from './api'
 import { shallowRef } from 'vue'
-import { api, messageOf } from './api'
+import { api, messageOf, reportLost } from './api'
 import { poll } from './poll'
 
 export const runs = shallowRef<Run[]>([])
@@ -11,7 +11,9 @@ export const isActive = (run: Run) => !ENDED.has(run.state)
 
 export async function loadRuns(): Promise<void> {
   try {
-    runs.value = (await api<{ runs: Run[] }>('/api/runs')).runs
+    const result = await api<{ runs: Run[], reconnect: Provider[] }>('/api/runs')
+    runs.value = result.runs
+    reportLost(result.reconnect)
     runsError.value = undefined
   }
   catch (error) {

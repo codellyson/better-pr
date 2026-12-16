@@ -4,6 +4,7 @@ import type { RequestItem, RequestStatus } from './api'
 import { parseHunks } from '@pulls.review/core/patch-parser'
 import { serializeRef } from '@pulls.review/core/types'
 import { api, requestMark, requestQuery } from './api'
+import { session } from './session'
 
 export interface ReviewResponse extends RequestItem {
   description: string
@@ -76,7 +77,8 @@ export async function toPayload(ref: RequestRef, review: ReviewResponse): Promis
 export function createRequestSource(ref: RequestRef): DiffSource {
   const query = requestQuery(ref)
   return {
-    key: async () => serializeRef(ref),
+    // Cached diffs are private code: whoever signs in next in this browser must not be shown them.
+    key: async () => `${session.value?.member?.id}:${serializeRef(ref)}`,
     fetch: async () => toPayload(ref, await api<ReviewResponse>(`/api/review?${query}`)),
     fingerprint: async () => (await api<RequestStatus>(`/api/status?${query}`)).headSHA,
     loadFile: async (path, sha) => {

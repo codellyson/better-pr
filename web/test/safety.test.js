@@ -7,7 +7,7 @@ import { verifyWebhook } from '../src/webhooks.js';
 
 test('only one active run can ship a request, including after process restart', () => {
   const db = openDatabase(':memory:');
-  db.prepare('INSERT INTO members VALUES(?,?,?,?)').run('person', 'Ada', 'member', Date.now());
+  db.prepare('INSERT INTO members VALUES(?,?,?)').run('person','Ada',Date.now());
   const data = { provider: 'github', repo: 'team/app', number: 12, destination: 'dev',
     target: 'dev', source: 'feature', title: 'A change', requestURL: 'https://github.com/team/app/pull/12',
     memberId: 'person', headSHA: 'abc' };

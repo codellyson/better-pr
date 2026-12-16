@@ -1,7 +1,6 @@
-export const SCHEMA = `
+const SCHEMA = `
     CREATE TABLE IF NOT EXISTS members (
-      id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin','member')),
-      created_at INTEGER NOT NULL
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS identities (
       provider TEXT NOT NULL CHECK(provider IN ('github','gitlab')), provider_id TEXT NOT NULL,
@@ -15,20 +14,15 @@ export const SCHEMA = `
     );
     CREATE TABLE IF NOT EXISTS oauth_states (
       state_hash TEXT PRIMARY KEY, nonce_hash TEXT NOT NULL, provider TEXT NOT NULL,
-      member_id TEXT, invite_hash TEXT, verifier TEXT, expires_at INTEGER NOT NULL
+      member_id TEXT, return_to TEXT NOT NULL, verifier TEXT, expires_at INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS desktop_logins (
       state_hash TEXT PRIMARY KEY, challenge TEXT NOT NULL, code_hash TEXT UNIQUE,
-      member_id TEXT REFERENCES members(id), expires_at INTEGER NOT NULL
+      provider TEXT NOT NULL, account TEXT, expires_at INTEGER NOT NULL
     );
-    CREATE TABLE IF NOT EXISTS invites (
-      token_hash TEXT PRIMARY KEY, created_by TEXT NOT NULL REFERENCES members(id),
-      used_by TEXT REFERENCES members(id), expires_at INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS watches (
-      id TEXT PRIMARY KEY, provider TEXT NOT NULL CHECK(provider IN ('github','gitlab')),
-      path TEXT NOT NULL, added_by TEXT NOT NULL REFERENCES members(id),
-      created_at INTEGER NOT NULL, UNIQUE(provider, path)
+    CREATE TABLE IF NOT EXISTS follows (
+      member_id TEXT NOT NULL REFERENCES members(id), provider TEXT NOT NULL CHECK(provider IN ('github','gitlab')),
+      path TEXT NOT NULL, PRIMARY KEY(member_id, provider, path)
     );
     CREATE TABLE IF NOT EXISTS runs (
       id TEXT PRIMARY KEY, provider TEXT NOT NULL, repo TEXT NOT NULL, number INTEGER NOT NULL,
@@ -52,3 +46,17 @@ export const SCHEMA = `
       PRIMARY KEY(provider, delivery_id)
     );`;
 
+/** Creates the tables, and moves a database from when Weaver had invitations, roles and one shared repository list. */
+export function migrate(db) {
+  const columns = table => db.prepare(`PRAGMA table_info(${table})`).all().map(column => column.name);
+  // Half-finished sign-ins last ten minutes: dropping them only means starting again.
+  if (columns('oauth_states').includes('invite_hash')) db.exec('DROP TABLE oauth_states');
+  if (columns('desktop_logins').includes('member_id')) db.exec('DROP TABLE desktop_logins');
+  db.exec(SCHEMA);
+  db.exec('DROP TABLE IF EXISTS invites');
+  if (columns('watches').length) {
+    db.exec('INSERT OR IGNORE INTO follows SELECT m.id, w.provider, w.path FROM watches w CROSS JOIN members m');
+    db.exec('DROP TABLE watches');
+  }
+  if (columns('members').includes('role')) db.exec('ALTER TABLE members DROP COLUMN role');
+}

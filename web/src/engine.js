@@ -23,7 +23,7 @@ export function makeEngine(ctx) {
     try {
       await advance(ctx, run);
     } catch (error) {
-      const message = error.status === 401 || error.status === 403
+      const message = error.reconnect ? error.message : error.status === 401 || error.status === 403
         ? `Authorization lost. ${error.message} Reconnect the shipping account.`
         : `Could not verify or advance the run: ${error.message}`;
       transition(ctx.db, run.id, 'failed', message, { outcome: 'failed', error: message });

@@ -38,7 +38,6 @@ async function act(run: Run, action: 'stop' | 'recheck') {
 const me = computed(() => session.value?.member)
 const canResume = (run: Run) => ['needs_confirmation', 'failed'].includes(run.state) && run.destination === 'prod' && !!run.merged_sha && !run.promotion_sha && !run.stop_requested && run.started_by === me.value?.id
 const canRecheck = (run: Run) => run.state === 'failed' && !!run.merged_sha && (run.destination === 'dev' || !!run.promotion_sha)
-const canManage = (run: Run) => run.started_by === me.value?.id || me.value?.role === 'admin'
 
 const resuming = ref<Run>()
 const resumeOpen = ref(false)
@@ -74,7 +73,7 @@ async function resume(preview: ProductionPreview) {
             </p>
           </div>
           <RunLine :run="run" />
-          <div v-if="canManage(run)" class="flex gap-2 empty:hidden">
+          <div v-if="run.canManage" class="flex gap-2 empty:hidden">
             <UButton color="neutral" variant="outline" v-if="isActive(run)" size="sm" :disabled="busy === run.id || !!run.stop_requested" @click="act(run, 'stop')">
               {{ run.stop_requested ? 'Stopping…' : 'Stop' }}
             </UButton>

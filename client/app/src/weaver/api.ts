@@ -1,3 +1,4 @@
+import { shallowRef } from 'vue'
 import { desktopRequest, isDesktop } from './desktop'
 
 export type Provider = 'github' | 'gitlab'
@@ -45,6 +46,8 @@ export interface Run {
   promotion_sha: string | null
   stop_requested: number
   started_by: string
+  /** This person started it, or can merge to its repository. */
+  canManage: boolean
   startedByName: string
   created_at: number
   updated_at: number
@@ -68,6 +71,14 @@ export function setCsrf(token: string | null | undefined): void {
   csrf = token ?? ''
 }
 
+/** Accounts that stopped working, or were never connected, until the person connects them. */
+export const lostAccounts = shallowRef<Provider[]>([])
+export function reportLost(providers: Provider[] = []): void {
+  const all = [...new Set([...lostAccounts.value, ...providers])]
+  if (all.length > lostAccounts.value.length)
+    lostAccounts.value = all
+}
+
 let onSignedOut = () => {}
 export function whenSignedOut(handler: () => void): void {
   onSignedOut = handler
@@ -87,9 +98,11 @@ export async function api<T>(path: string, method = 'GET', body?: unknown): Prom
   const response = await (isDesktop ? desktopRequest : webRequest)(path, method, body)
   if (response.status >= 200 && response.status < 300)
     return response.body as T
-  const failure = response.body as { error?: string, signedOut?: boolean } | null
+  const failure = response.body as { error?: string, signedOut?: boolean, reconnect?: Provider } | null
   if (failure?.signedOut)
     onSignedOut()
+  if (failure?.reconnect)
+    reportLost([failure.reconnect])
   throw new ApiError(failure?.error ?? `Weaver answered ${response.status}`, response.status)
 }
 

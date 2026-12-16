@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
 
 const enc = encodeURIComponent;
+export const PROVIDER_NAME = { github: 'GitHub', gitlab: 'GitLab' };
 const jsonHeaders = { Accept: 'application/json', 'Content-Type': 'application/json' };
 const gitlabURL = config => config.gitlab?.url || 'https://gitlab.com';
 const githubHeaders = { 'User-Agent': 'Weaver', 'X-GitHub-Api-Version': '2022-11-28' };
 
 export class ProviderError extends Error {
-  constructor(message, status = 502) { super(message); this.status = status; }
+  constructor(message, status = 502, reconnect) { super(message); this.status = status; this.reconnect = reconnect; }
 }
 
 export function oauthURL(provider, config, state, verifier) {
@@ -16,57 +17,100 @@ export function oauthURL(provider, config, state, verifier) {
   url.searchParams.set('redirect_uri', redirect);
   url.searchParams.set('response_type', 'code');
   url.searchParams.set('state', state);
-  if (provider === 'github') url.searchParams.set('scope', 'read:user repo');
-  else {
-    url.searchParams.set('scope', 'read_user api');
-    url.searchParams.set('code_challenge', createHash('sha256').update(verifier).digest('base64url'));
-    url.searchParams.set('code_challenge_method', 'S256');
-  }
+  url.searchParams.set('scope', provider === 'github' ? 'read:user repo' : 'read_user api');
+  url.searchParams.set('code_challenge', createHash('sha256').update(verifier).digest('base64url'));
+  url.searchParams.set('code_challenge_method', 'S256');
   return url.href;
 }
 
 export async function exchangeCode(provider, config, code, verifier) {
   const endpoint = provider === 'github' ? 'https://github.com/login/oauth/access_token' : `${gitlabURL(config)}/oauth/token`;
-  const body = provider === 'github'
-    ? { client_id: config.github.clientId, client_secret: config.github.clientSecret, code, redirect_uri: `${config.baseURL}/auth/github/callback` }
-    : { client_id: config.gitlab.clientId, client_secret: config.gitlab.clientSecret, code, grant_type: 'authorization_code', redirect_uri: `${config.baseURL}/auth/gitlab/callback`, code_verifier: verifier };
+  const body = { client_id: config[provider].clientId, client_secret: config[provider].clientSecret, code, code_verifier: verifier,
+    grant_type: 'authorization_code', redirect_uri: `${config.baseURL}/auth/${provider}/callback` };
   const res = await fetch(endpoint, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body) });
   const data = await res.json();
   if (!res.ok || !data.access_token) throw new ProviderError(data.error_description || data.error || 'Provider sign-in failed', 401);
   return data;
 }
 
-async function refresh(identity, db, cipher, config) {
-  if (!identity.refresh_token) throw new ProviderError('Provider authorization expired. Reconnect your account.', 401);
-  const provider = identity.provider;
+// Marks an account as needing its owner, unless a newer token arrived meanwhile.
+function expire(db, identity) {
+  db.prepare('UPDATE identities SET refresh_token=NULL,expires_at=0 WHERE provider=? AND provider_id=? AND access_token=?')
+    .run(identity.provider, identity.provider_id, identity.access_token);
+  throw new ProviderError(`${PROVIDER_NAME[identity.provider]} access expired. Reconnect to continue.`, 401, identity.provider);
+}
+
+// A refresh token works once, so calls that need a new token at the same moment share one refresh.
+const refreshing = new WeakMap();
+function refresh(identity, db, cipher, config) {
+  if (!refreshing.has(db)) refreshing.set(db, new Map());
+  const pending = refreshing.get(db), key = `${identity.provider}:${identity.provider_id}`;
+  if (!pending.has(key)) pending.set(key, refreshNow(identity, db, cipher, config).finally(() => pending.delete(key)));
+  return pending.get(key);
+}
+
+async function refreshNow(identity, db, cipher, config) {
+  if (!identity.refresh_token) expire(db, identity);
+  const { provider } = identity;
   const endpoint = provider === 'github' ? 'https://github.com/login/oauth/access_token' : `${gitlabURL(config)}/oauth/token`;
   const body = { grant_type: 'refresh_token', client_id: config[provider].clientId,
     client_secret: config[provider].clientSecret, refresh_token: cipher.decrypt(identity.refresh_token) };
   const res = await fetch(endpoint, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body) });
-  const data = await res.json();
-  if (!res.ok || !data.access_token) throw new ProviderError('Provider authorization expired. Reconnect your account.', 401);
+  const data = await res.json().catch(() => ({}));
+  if (['invalid_grant', 'bad_refresh_token'].includes(data.error)) expire(db, identity);
+  if (!res.ok || !data.access_token) throw new ProviderError(`${PROVIDER_NAME[provider]} could not renew access right now. Try again.`);
   db.prepare('UPDATE identities SET access_token=?,refresh_token=?,expires_at=? WHERE provider=? AND provider_id=?')
     .run(cipher.encrypt(data.access_token), cipher.encrypt(data.refresh_token || cipher.decrypt(identity.refresh_token)),
       data.expires_in ? Date.now() + data.expires_in * 1000 : null, provider, identity.provider_id);
-  return data.access_token;
 }
 
 export async function api(...args) { return (await call(...args)).value; }
 
 async function call(db, cipher, config, memberId, provider, path, options = {}) {
-  const identity = db.prepare('SELECT * FROM identities WHERE member_id=? AND provider=?').get(memberId, provider);
-  if (!identity) throw new ProviderError(`Connect ${provider} before using this repository.`, 401);
-  const token = identity.expires_at && identity.expires_at < Date.now() + 60_000
-    ? await refresh(identity, db, cipher, config) : cipher.decrypt(identity.access_token);
+  const current = () => {
+    const identity = db.prepare('SELECT * FROM identities WHERE member_id=? AND provider=?').get(memberId, provider);
+    if (!identity) throw new ProviderError(`Connect ${PROVIDER_NAME[provider]} to use this repository.`, 401, provider);
+    return identity;
+  };
   const base = provider === 'github' ? 'https://api.github.com' : `${gitlabURL(config)}/api/v4`;
-  const res = await fetch(base + path, { ...options, headers: {
-    ...jsonHeaders, Authorization: provider === 'github' ? `Bearer ${token}` : `Bearer ${token}`,
-    ...(provider === 'github' ? githubHeaders : {}), ...options.headers,
-  } });
+  const request = identity => fetch(base + path, { ...options, headers: { ...jsonHeaders,
+    Authorization: `Bearer ${cipher.decrypt(identity.access_token)}`, ...(provider === 'github' ? githubHeaders : {}), ...options.headers } });
+
+  let identity = current();
+  if (identity.expires_at != null && identity.expires_at < Date.now() + 60_000) {
+    await refresh(identity, db, cipher, config);
+    identity = current();
+  }
+  let res = await request(identity);
+  if (res.status === 401) {
+    // Another call may have renewed the token while this one was on its way.
+    if (current().access_token === identity.access_token) await refresh(identity, db, cipher, config);
+    identity = current();
+    res = await request(identity);
+    if (res.status === 401) expire(db, identity);
+  }
   if (res.status === 204) return { value: null, headers: res.headers };
   const value = await res.json().catch(() => null);
   if (!res.ok) throw new ProviderError(value?.message || value?.error || `${provider} returned ${res.status}`, res.status);
   return { value, headers: res.headers };
+}
+
+/** What the person's own account may do with a repository: 'merge', 'read', or nothing. Remembered for five minutes. */
+export async function accessTo(ctx, memberId, provider, repo) {
+  const key = `${memberId}:${provider}:${repo}`, known = ctx.access.get(key);
+  if (known && known.until > Date.now()) return known.level;
+  let level = null;
+  try {
+    const row = await api(ctx.db, ctx.cipher, ctx.config, memberId, provider, provider === 'github' ? `/repos/${repo}` : `/projects/${enc(repo)}`);
+    const granted = row.permissions || {};
+    // 30 is GitLab's Developer role. Branch rules still have the last word on each merge.
+    const merges = provider === 'github' ? granted.push : Math.max(granted.project_access?.access_level || 0, granted.group_access?.access_level || 0) >= 30;
+    level = merges ? 'merge' : 'read';
+  } catch (error) {
+    if (![401, 403, 404].includes(error.status)) throw error;
+  }
+  ctx.access.set(key, { level, until: Date.now() + 5 * 60_000 });
+  return level;
 }
 
 // Both providers cap a listing at 100 rows a page; GitHub stops a file listing at 3000.

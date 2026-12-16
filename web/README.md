@@ -1,28 +1,39 @@
 # Weaver web
 
-Weaver web is an invite-only team workspace for reviewing GitHub pull requests and GitLab merge requests, shipping requests into `dev`, optionally promoting `dev` into `prd`, and tracking durable runs. It is the first implementation of [the migration plan](../WEB_APP_PLAN.md). The macOS app remains available.
+Weaver web is for reviewing GitHub pull requests and GitLab merge requests, shipping requests into `dev`, optionally promoting `dev` into `prd`, and tracking durable runs. It is the first implementation of [the migration plan](../WEB_APP_PLAN.md). The macOS app remains available.
 
 ## Run locally
 
 Use Node 22.13 or newer. Run `npm install` first.
 
-1. Copy `.env.example` to `.env` and set values. Generate the token key with `openssl rand -base64 32` and the bootstrap code with `openssl rand -hex 16` (at least 16 characters).
+1. Copy `.env.example` to `.env` and set values. Generate the token key with `openssl rand -base64 32`.
 2. Create GitHub and/or GitLab OAuth applications. Use `http://localhost:3333/auth/github/callback` and `http://localhost:3333/auth/gitlab/callback` respectively. Request GitHub `read:user repo` and GitLab `read_user api` scopes.
 3. Load the environment: `set -a; source .env; set +a`.
 4. Start with `npm start` from `web/`, then open `http://localhost:3333`.
-5. Enter the bootstrap code to create the workspace and its first admin. Admins invite teammates (`/api/invites`) and manage watched repositories. After signing in, each person connects GitHub or GitLab through OAuth so Weaver can ship with their own account.
+5. Continue with GitHub or GitLab, then pick the repositories you review.
+
+## Who can do what
+
+Anyone with a GitHub or GitLab account can sign in. There are no invitations or roles: the provider decides, through each person's own account.
+
+- Each person has their own list of repositories.
+- A repository's requests and runs are visible to people who can open that repository on the provider. Activity lists your own runs and those in repositories on your list.
+- A run can be stopped or rechecked by the person who started it, or by anyone who can merge to the repository (GitLab Developer role, GitHub push access). Only the person who started it can continue it to production.
+- Permissions are remembered for up to five minutes when listing or stopping runs. Reviewing and merging always ask the provider.
+
+## Tests and the interface
 
 `npm test` runs the server tests. `/health` reports process health. The SQLite database is stored at `DB_PATH` with WAL enabled; back up the database and its WAL file together or use SQLite's online backup facility.
 
 The UI lives in [`../client/`](../client/) and is shared with the desktop app. Run `pnpm install` there once, then `npm run build:ui` from `web/`; the server serves `client/app/dist`. `npm run dev:ui` proxies `/api` and `/auth` to `http://127.0.0.1:3334`; set `PORT=3334` for the server during UI development.
 
-To try everything without real accounts, run `npm run demo` and open `http://localhost:3340` with the bootstrap code `demo-workspace-code`. It signs in to a pretend GitLab, and nothing is kept when it stops.
+To try everything without real accounts, run `npm run demo` and open `http://localhost:3340`. It signs in to a pretend GitLab, where you can choose a person or cancel, and nothing is kept when it stops. Open `http://localhost:4444/expire` to make everyone's access expire.
 
 ## Cloudflare deployment
 
 `weaver.passalong.dev` runs on a Cloudflare Worker with one SQLite-backed Durable Object for workspace state and run alarms. `cloudflare.config.ts` declares the custom domain and bindings. Run `npm run build` to validate the Worker bundle. `npm run deploy` publishes it after `cf auth login`; production secrets can be supplied with `cf deploy --secrets-file /path/to/secrets.json`.
 
-The deployed Worker requires `TOKEN_ENCRYPTION_KEY` (32 random bytes in base64) and `BOOTSTRAP_CODE`. To let people connect a code host, create a [GitHub OAuth app](https://github.com/settings/applications/new) or open [GitLab Applications](https://gitlab.com/-/user_settings/applications) and add a new application. Use `https://weaver.passalong.dev` as the homepage and the matching callback below:
+The deployed Worker requires `TOKEN_ENCRYPTION_KEY` (32 random bytes in base64). To let people connect a code host, create a [GitHub OAuth app](https://github.com/settings/applications/new) or open [GitLab Applications](https://gitlab.com/-/user_settings/applications) and add a new application. Use `https://weaver.passalong.dev` as the homepage and the matching callback below:
 
 | Provider | Callback URL | Worker secrets | OAuth scopes |
 | --- | --- | --- | --- |
@@ -33,7 +44,7 @@ Add the provider's client ID and secret to the matching entries in the ignored `
 
 Optional signed webhook endpoints are `https://weaver.passalong.dev/webhooks/github` and `https://weaver.passalong.dev/webhooks/gitlab`, with matching `GITHUB_WEBHOOK_SECRET` or `GITLAB_WEBHOOK_SECRET`. Webhooks speed up polling; alarms still reconcile after missed deliveries. GitLab signed webhooks require a GitLab version that supports signing tokens. The server rejects unsigned webhooks.
 
-Merges use the OAuth identity of the person who starts a run. If that authorization expires or loses access, the run stops with a reconnect instruction. The provider's branch rules and merge permissions remain the final authority. A stop prevents future steps and cannot reverse a provider merge that has already been accepted.
+Merges use the OAuth identity of the person who starts a run. If that authorization expires or loses access, the run stops and Weaver shows a Reconnect button. An outage on the provider's side does not ask for a reconnect. The provider's branch rules and merge permissions remain the final authority. A stop prevents future steps and cannot reverse a provider merge that has already been accepted.
 
 ## First-release limits
 

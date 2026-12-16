@@ -5,7 +5,7 @@ Status: first web implementation in `web/`; provider-connected pilot remains to 
 ## Confirmed scope and working boundaries
 
 - A hosted workspace serves an engineering team, with each person signing in using their own GitHub or GitLab identity.
-- Membership is invite-only. The first person uses a server bootstrap code and becomes admin; admins invite teammates and select watched repositories.
+- Anyone with a GitHub or GitLab account can sign in. There are no invitations or roles: each person picks their own repositories, and the provider decides what they can see and merge.
 - A merge runs under the provider identity of the person who clicked Ship.
 - The first release focuses on reviewing open MRs and PRs, shipping them to their target or through dev to production, and tracking durable runs and history.
 - Creating an MR or PR and previewing a pre-creation diff follow after the first release. Existing request details still show changed files and commits in the first release.

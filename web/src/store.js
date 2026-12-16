@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { digest, randomToken } from './security.js';
 
 export function createSession(db, memberId) {
+  db.prepare('DELETE FROM sessions WHERE expires_at<?').run(Date.now());
   const token = randomToken(), csrf = randomToken();
   db.prepare('INSERT INTO sessions VALUES(?,?,?,?)')
     .run(digest(token), memberId, digest(csrf), Date.now() + 14 * 86_400_000);

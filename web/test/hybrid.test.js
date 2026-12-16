@@ -6,7 +6,6 @@ import { createApp } from '../src/app.js';
 import { openDatabase } from '../src/db.js';
 import { startFakeGitLab } from './fake-gitlab.js';
 
-const BOOTSTRAP = 'a-long-bootstrap-code';
 const request = 'provider=gitlab&repo=team%2Fapp&number=12';
 
 async function setup(t) {
@@ -16,7 +15,7 @@ async function setup(t) {
   const server = createServer((req, res) => app.handle(req, res));
   await new Promise(done => server.listen(0, '127.0.0.1', done));
   const base = `http://localhost:${server.address().port}`;
-  app = createApp({ db, staticFile() {}, defer() {}, env: { BASE_URL: base, GITLAB_URL: gitlab.url, BOOTSTRAP_CODE: BOOTSTRAP,
+  app = createApp({ db, staticFile() {}, defer() {}, env: { BASE_URL: base, GITLAB_URL: gitlab.url,
     TOKEN_ENCRYPTION_KEY: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', GITLAB_CLIENT_ID: 'id', GITLAB_CLIENT_SECRET: 'secret' } });
   t.after(() => { server.close(); gitlab.close(); });
 
@@ -25,61 +24,167 @@ async function setup(t) {
     const provider = await fetch(url, { redirect: 'manual' });
     return fetch(provider.headers.get('location'), { redirect: 'manual', headers: { Cookie: cookie } });
   }
-  async function webSignIn() {
-    const start = await fetch(`${base}/auth/start`, { method: 'POST', headers: { Origin: base }, body: JSON.stringify({ provider: 'gitlab', invite: BOOTSTRAP }) });
-    const done = await browse((await start.json()).url, start.headers.getSetCookie()[0].split(';')[0]);
-    return done.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
+  async function startWeb(cookie = '', returnTo = '') {
+    const start = await fetch(`${base}/auth/start`, { method: 'POST', headers: { Origin: base, Cookie: cookie }, body: JSON.stringify({ provider: 'gitlab', returnTo }) });
+    return browse((await start.json()).url, [start.headers.getSetCookie()[0].split(';')[0], cookie].filter(Boolean).join('; '));
+  }
+  const as = username => { gitlab.state.person = gitlab.state.people.find(p => p.username === username); };
+  async function webSignIn(username = 'ada') {
+    as(username);
+    return (await startWeb()).headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
   }
   async function desktopSignIn(verifier = 'v'.repeat(43)) {
     const challenge = createHash('sha256').update(verifier).digest('base64url');
     const start = await fetch(`${base}/auth/desktop?provider=gitlab&challenge=${challenge}`, { redirect: 'manual' });
     return browse(start.headers.get('location'), start.headers.getSetCookie()[0].split(';')[0]);
   }
-  const redeem = (code, verifier = 'v'.repeat(43)) => fetch(`${base}/auth/desktop/token`, { method: 'POST', body: JSON.stringify({ code, verifier }) });
-  async function desktop() {
-    const html = await (await desktopSignIn()).text();
-    const { token } = await (await redeem(html.match(/weaver:\/\/auth\?code=([\w-]+)/)[1])).json();
+  const desktopCode = async () => (await (await desktopSignIn()).text()).match(/weaver:\/\/auth\?code=([\w-]+)/)[1];
+  const redeem = (code, verifier = 'v'.repeat(43), token) => fetch(`${base}/auth/desktop/token`, { method: 'POST',
+    headers: token ? { Authorization: `Bearer ${token}` } : {}, body: JSON.stringify({ code, verifier }) });
+  // Signs in as someone from the desktop app, following team/app, and returns how they call the API.
+  async function desktop(username = 'ada') {
+    as(username);
+    const { token } = await (await redeem(await desktopCode())).json();
     const call = (path, method = 'GET', body) => fetch(base + path, { method, headers: { Authorization: `Bearer ${token}` }, body: body && JSON.stringify(body) });
+    call.token = token;
     await call('/api/watches', 'POST', { provider: 'gitlab', repo: 'team/app' });
     return call;
   }
-  return { gitlab, db, base, app, webSignIn, desktopSignIn, redeem, desktop };
+  return { gitlab, db, base, app, as, startWeb, webSignIn, desktopSignIn, desktopCode, redeem, desktop };
 }
 
-test('a desktop code is worth one session, and only to the app that asked', async t => {
-  const { webSignIn, desktopSignIn, redeem } = await setup(t);
-  await webSignIn();
-  const code = async () => (await (await desktopSignIn()).text()).match(/weaver:\/\/auth\?code=([\w-]+)/)[1];
+const ship = { provider: 'gitlab', repo: 'team/app', number: 12, destination: 'dev' };
+const counts = db => ['members', 'identities', 'sessions'].map(table => db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n);
 
-  const stolen = await code();
+test('anyone signs in with their account alone, and returns to the page they left', async t => {
+  const { base, db, startWeb } = await setup(t);
+  const done = await startWeb('', '#/review/gitlab/12/team/app');
+  assert.equal(done.headers.get('location'), '/#/review/gitlab/12/team/app');
+  const cookie = done.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
+  const session = await (await fetch(`${base}/api/bootstrap`, { headers: { Cookie: cookie } })).json();
+  assert.deepEqual([session.signedIn, session.identities], [true, [{ provider: 'gitlab', login: 'ada' }]]);
+  for (const elsewhere of ['https://evil.example', '//evil.example', '/\\evil.example'])
+    assert.equal((await startWeb(cookie, elsewhere)).headers.get('location'), '/');
+  assert.deepEqual(counts(db).slice(0, 2), [1, 1], 'signing in again is the same person');
+});
+
+test('a desktop code is worth one session, and only to the app that asked', async t => {
+  const { db, desktopCode, redeem } = await setup(t);
+  const stolen = await desktopCode();
   assert.equal((await redeem(stolen, 'someone-else')).status, 403);
   assert.equal((await redeem(stolen)).status, 403, 'a failed attempt burns the code');
+  assert.deepEqual(counts(db), [0, 0, 0], 'nothing is saved for an approval nobody claimed');
 
-  const good = await code();
+  const good = await desktopCode();
   assert.match((await (await redeem(good)).json()).token, /^[\w-]{43}$/);
   assert.equal((await redeem(good)).status, 403);
 });
 
-test('desktop sign-in does not let an uninvited account in', async t => {
-  const { db, desktopSignIn } = await setup(t);
-  const response = await desktopSignIn();
-  assert.equal(response.status, 403);
-  assert.match(await response.text(), /not in the workspace yet/);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM members').get().n, 0);
+test('cancelling and provider failures go back to where sign-in started', async t => {
+  const { gitlab, db, startWeb, desktopSignIn } = await setup(t);
+  gitlab.state.deny = true;
+  assert.equal((await startWeb('', '#/workspace')).headers.get('location'), '/?auth=cancelled#/workspace');
+  assert.match(await (await desktopSignIn()).text(), /weaver:\/\/auth\?error=cancelled/);
+  gitlab.state.deny = false; gitlab.state.down = true;
+  t.mock.method(console, 'error', () => {});
+  assert.equal((await startWeb()).headers.get('location'), '/?auth=failed');
+  assert.match(await (await desktopSignIn()).text(), /weaver:\/\/auth\?error=failed/);
+  assert.deepEqual(counts(db), [0, 0, 0]);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM oauth_states').get().n + db.prepare('SELECT COUNT(*) AS n FROM desktop_logins').get().n, 0);
+});
+
+test('a callback opened in another browser signs nobody in', async t => {
+  const { base, gitlab, db } = await setup(t);
+  const start = await fetch(`${base}/auth/start`, { method: 'POST', headers: { Origin: base }, body: JSON.stringify({ provider: 'gitlab' }) });
+  const approved = await fetch((await start.json()).url, { redirect: 'manual' });
+  const other = await fetch(approved.headers.get('location'), { redirect: 'manual' });
+  assert.equal(other.headers.get('location'), '/?auth=expired');
+  assert.equal(gitlab.state.tokens, 0);
+  assert.deepEqual(counts(db), [0, 0, 0]);
+});
+
+test('connecting from the desktop app keeps its session', async t => {
+  const { db, as, desktop, desktopCode, redeem } = await setup(t);
+  const call = await desktop();
+  as('sam');
+  assert.deepEqual(await (await redeem(await desktopCode(), undefined, call.token)).json(), { token: null });
+  const { identities } = await (await call('/api/bootstrap')).json();
+  assert.deepEqual(identities.map(identity => identity.login), ['sam'], 'a second GitLab account replaces the first');
+  assert.deepEqual(counts(db), [1, 1, 1]);
 });
 
 test('cookies still need the CSRF token; bearer sessions do not', async t => {
   const { base, webSignIn, desktop } = await setup(t);
   const cookie = await webSignIn();
-  const post = headers => fetch(`${base}/api/invites`, { method: 'POST', headers });
+  const post = headers => fetch(`${base}/api/watches`, { method: 'POST', headers, body: JSON.stringify(ship) });
   assert.equal((await post({ Cookie: cookie, Origin: base })).status, 403);
   assert.equal((await post({ Cookie: cookie, Origin: 'https://evil.example' })).status, 403);
-  assert.equal((await (await desktop())('/api/invites', 'POST')).status, 201);
+  assert.equal((await (await desktop())('/api/watches', 'POST', ship)).status, 201);
+});
+
+test('GitLab decides who sees a repository, its runs, and who may stop them', async t => {
+  const { gitlab, db, app, desktop } = await setup(t);
+  const [ada, sam, zoe] = [await desktop('ada'), await desktop('sam'), await desktop('zoe')];
+  const run = await (await ada('/api/runs', 'POST', ship)).json();
+  const seen = async call => (await (await call('/api/runs')).json()).runs.map(r => r.canManage);
+
+  assert.deepEqual(await seen(sam), [true], 'a teammate sees the run');
+  assert.deepEqual(await seen(zoe), [], 'a stranger does not');
+  assert.deepEqual((await (await zoe('/api/bootstrap')).json()).watches, [], 'and cannot follow the repository');
+  for (const path of [`/api/runs/${run.id}`, `/api/review?${request}`])
+    assert.equal((await zoe(path)).status, 404, path);
+  assert.deepEqual(await (await zoe(`/api/file?${request}&path=a.js&ref=${'a'.repeat(40)}`)).json(), { content: null });
+  assert.equal((await zoe(`/api/runs/${run.id}/stop`, 'POST')).status, 404);
+  assert.equal((await zoe('/api/runs', 'POST', ship)).status, 404);
+
+  gitlab.state.people[1].access = 20; app.forgetAccess();
+  assert.deepEqual(await seen(sam), [false]);
+  assert.equal((await sam(`/api/runs/${run.id}/stop`, 'POST')).status, 403, 'reading is not enough to stop it');
+  gitlab.state.people[1].access = 30; app.forgetAccess();
+  assert.equal((await sam(`/api/runs/${run.id}/stop`, 'POST')).status, 202);
+
+  await ada('/api/watches', 'DELETE', ship);
+  assert.equal((await (await sam('/api/bootstrap')).json()).watches.length, 1, 'each person keeps their own list');
+  assert.equal(db.prepare('SELECT stop_requested FROM runs').get().stop_requested, 1);
+});
+
+test('simultaneous calls renew an expired token once', async t => {
+  const { gitlab, db, desktop } = await setup(t);
+  const call = await desktop();
+  db.exec('UPDATE identities SET expires_at=1');
+  const replies = await Promise.all(Array.from({ length: 6 }, () => call(`/api/status?${request}`)));
+  assert.deepEqual(replies.map(r => r.status), Array(6).fill(200));
+  assert.equal(gitlab.state.refreshes, 1);
+
+  // GitLab can also drop a token before its time.
+  gitlab.state.sessions.delete(`token-${gitlab.state.tokens}`);
+  assert.equal((await call(`/api/status?${request}`)).status, 200);
+  assert.equal(gitlab.state.refreshes, 2);
+});
+
+test('lost access asks for a reconnect; an outage does not', async t => {
+  const { gitlab, db, as, desktop, desktopCode, redeem } = await setup(t);
+  const call = await desktop();
+  const expired = async () => (await (await call('/api/bootstrap')).json()).reconnect.includes('gitlab');
+  db.exec('UPDATE identities SET expires_at=1');
+  gitlab.state.down = true;
+  assert.equal((await call(`/api/status?${request}`)).status, 502);
+  assert.equal(await expired(), false);
+
+  gitlab.state.down = false; gitlab.state.sessions.clear();
+  const refused = await call(`/api/status?${request}`);
+  assert.deepEqual([refused.status, (await refused.json()).reconnect], [401, 'gitlab']);
+  assert.equal(await expired(), true);
+  assert.deepEqual((await (await call('/api/requests')).json()).reconnect, ['gitlab']);
+
+  as('ada');
+  assert.equal((await redeem(await desktopCode(), undefined, call.token)).status, 200);
+  assert.equal(await expired(), false);
+  assert.equal((await call(`/api/status?${request}`)).status, 200);
 });
 
 test('a GitLab request arrives whole, across pages', async t => {
-  const { gitlab, webSignIn, desktop } = await setup(t);
-  await webSignIn();
+  const { gitlab, desktop } = await setup(t);
   const call = await desktop();
   const review = await (await call(`/api/review?${request}`)).json();
   assert.deepEqual(review.files.map(f => [f.path, f.status, f.truncated]), [['src/cart.js', 'modified', false],
@@ -92,8 +197,7 @@ test('a GitLab request arrives whole, across pages', async t => {
 });
 
 test('merging to dev follows the merge commit, not the source head', async t => {
-  const { app, db, webSignIn, desktop } = await setup(t);
-  await webSignIn();
+  const { app, db, desktop } = await setup(t);
   const call = await desktop();
   const ship = headSHA => call('/api/runs', 'POST', { provider: 'gitlab', repo: 'team/app', number: 12, destination: 'dev', headSHA });
   assert.equal((await ship('9'.repeat(40))).status, 409, 'commits nobody reviewed are not merged');
@@ -105,8 +209,7 @@ test('merging to dev follows the merge commit, not the source head', async t => 
 });
 
 test('a request whose pipeline is still running waits instead of failing', async t => {
-  const { app, db, gitlab, webSignIn, desktop } = await setup(t);
-  await webSignIn();
+  const { app, db, gitlab, desktop } = await setup(t);
   const call = await desktop();
   gitlab.state.mergeStatus = 'ci_still_running';
   assert.equal((await call('/api/runs', 'POST', { provider: 'gitlab', repo: 'team/app', number: 12, destination: 'dev' })).status, 201);
@@ -118,8 +221,7 @@ test('a request whose pipeline is still running waits instead of failing', async
 });
 
 test('dev, then production ships the confirmed snapshot', async t => {
-  const { app, db, gitlab, webSignIn, desktop } = await setup(t);
-  await webSignIn();
+  const { app, db, gitlab, desktop } = await setup(t);
   const call = await desktop();
   const { devSHA, prodSHA } = await (await call(`/api/preview?${request}`)).json();
   const ship = { provider: 'gitlab', repo: 'team/app', number: 12, destination: 'prod', devSHA, prodSHA };

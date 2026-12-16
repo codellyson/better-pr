@@ -3,6 +3,7 @@ import LoadingState from './components/LoadingState.vue'
 import { onScopeDispose, watch } from 'vue'
 import { watchRuns } from './weaver/runs'
 import { loadSession, session, sessionError } from './weaver/session'
+import AccountNotice from './weaver/AccountNotice.vue'
 import SignInPage from './weaver/SignInPage.vue'
 
 loadSession()
@@ -26,9 +27,12 @@ onScopeDispose(() => stop?.())
     </UEmpty>
     <LoadingState v-else-if="!session" text="Opening Weaver…" class="pt-[20vh]" />
     <SignInPage v-else-if="!session.signedIn" />
-    <!-- Keyed by path: going from one request to the next remounts the page and its store. -->
-    <RouterView v-else v-slot="{ Component, route }">
-      <component :is="Component" :key="route.path" />
-    </RouterView>
+    <template v-else>
+      <AccountNotice />
+      <!-- Keyed by path: going from one request to the next remounts the page and its store. -->
+      <RouterView v-slot="{ Component, route }">
+        <component :is="Component" :key="route.path" />
+      </RouterView>
+    </template>
   </UApp>
 </template>

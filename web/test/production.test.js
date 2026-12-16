@@ -7,7 +7,7 @@ import { makeEngine } from '../src/engine.js';
 test('production run records the verified merge as the new expected dev head', async () => {
   const db = openDatabase(':memory:');
   const cipher = tokenCipher('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=');
-  db.prepare('INSERT INTO members VALUES(?,?,?,?)').run('person','Ada','member',Date.now());
+  db.prepare('INSERT INTO members VALUES(?,?,?)').run('person','Ada',Date.now());
   db.prepare('INSERT INTO identities VALUES(?,?,?,?,?,?,?)').run('github','123','person','ada',cipher.encrypt('test-token'),null,null);
   const run = createRun(db, { provider:'github',repo:'team/app',number:12,destination:'prod',
     target:'dev',source:'feature',title:'Fix cart',requestURL:'https://github.com/team/app/pull/12',

@@ -17,7 +17,6 @@ export default defineConfig({
       WEAVER_WORKSPACE: bindings.durableObject({ worker: 'weaver-web', exportName: 'WeaverWorkspace' }),
       BASE_URL: bindings.text('https://weaver.passalong.dev'),
       TOKEN_ENCRYPTION_KEY: bindings.secret(),
-      BOOTSTRAP_CODE: bindings.secret(),
     },
   },
 });

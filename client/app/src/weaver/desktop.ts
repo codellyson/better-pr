@@ -13,16 +13,16 @@ export function desktopSignIn(provider: string): Promise<void> {
   return invoke('sign_in', { provider })
 }
 
+/** Forgets the sign-in waiting in the browser: finishing it there no longer does anything here. */
+export function desktopCancelSignIn(): Promise<void> {
+  return invoke('cancel_sign_in')
+}
+
 export function desktopSignOut(): Promise<void> {
   return invoke('sign_out')
 }
 
-/** The Weaver server this app talks to, for the things only the website does. */
-export function desktopServer(): Promise<string> {
-  return invoke('server')
-}
-
-/** Fires when the browser hands the sign-in back to the app; `error` is set when it could not be completed. */
+/** Fires when the browser hands the sign-in back to the app; `error` is a reason code or a message. */
 export function onDesktopSignIn(handler: (error: string | null) => void): Promise<() => void> {
   return listen<string | null>('sign-in', event => handler(event.payload))
 }
