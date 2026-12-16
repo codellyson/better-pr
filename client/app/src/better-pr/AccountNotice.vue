@@ -11,7 +11,7 @@ const isConnected = (provider: string) => session.value?.identities?.some(identi
   <div v-if="connectError || lostAccounts.length || (isDesktop && connecting)" class="flex flex-col gap-2 border-b border-default bg-elevated px-4 py-2 text-sm">
     <div v-if="isDesktop && connecting" class="mx-auto max-w-5xl w-full flex items-center gap-3">
       <p class="flex-1" role="status">
-        Approve Weaver on {{ PROVIDER_NAME[connecting] }} in your browser. This window updates by itself.
+        Approve better-pr on {{ PROVIDER_NAME[connecting] }} in your browser. This window updates by itself.
       </p>
       <UButton color="neutral" variant="outline" size="sm" @click="cancelConnect()">
         Cancel

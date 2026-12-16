@@ -29,7 +29,7 @@ function page(res, status, title, text, link) {
   res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
     'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'" });
   res.end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-${link ? `<meta http-equiv="refresh" content="0;url=${safe(link.href)}">` : ''}<title>${safe(title)} · Weaver</title>
+${link ? `<meta http-equiv="refresh" content="0;url=${safe(link.href)}">` : ''}<title>${safe(title)} · better-pr</title>
 <style>:root{color-scheme:light dark}body{font:16px/1.5 system-ui;max-width:26rem;margin:20vh auto;padding:0 1.5rem}h1{font-size:1.25rem}</style>
 <h1>${safe(title)}</h1><p>${safe(text)}</p>${link ? `<p><a href="${safe(link.href)}">${safe(link.label)}</a></p>` : ''}</html>`);
 }
@@ -41,7 +41,7 @@ async function bodyOf(req, limit = 1_000_000) {
   return Buffer.concat(parts);
 }
 function member(req) {
-  const result = sessionFor(db, bearer(req) || readCookie(req, 'weaver_session'));
+  const result = sessionFor(db, bearer(req) || readCookie(req, 'better_pr_session'));
   if (!result) throw Object.assign(problem('Sign in to continue', 401), { signedOut: true });
   return result;
 }
@@ -115,21 +115,21 @@ async function route(req, res) {
     const state = randomToken(), nonce = randomToken(), verifier = randomToken(), expires = Date.now() + 600_000;
     db.prepare('INSERT INTO oauth_states VALUES(?,?,?,?,?,?,?)').run(digest(state), digest(nonce), provider, memberId, returnTo, verifier, expires);
     return { state, expires, url: oauthURL(provider, config, state, verifier),
-      headers: { 'Set-Cookie': cookie('weaver_oauth', nonce, { maxAge: 600, secure }) } };
+      headers: { 'Set-Cookie': cookie('better_pr_oauth', nonce, { maxAge: 600, secure }) } };
   };
   if (path === '/auth/start' && req.method === 'POST') {
     requireSameOrigin(req, config.baseURL);
     const input = JSON.parse((await bodyOf(req)).toString('utf8'));
     const returnTo = /^#\/[\x21-\x7e]{0,500}$/.test(input.returnTo) ? input.returnTo : '';
     // Signed in already: this connects the account to the same person.
-    const { url, headers } = begin(configured(input.provider), sessionFor(db, readCookie(req, 'weaver_session'))?.id || null, returnTo);
+    const { url, headers } = begin(configured(input.provider), sessionFor(db, readCookie(req, 'better_pr_session'))?.id || null, returnTo);
     return send(res, 200, { url }, headers);
   }
 
   // The desktop app opens this in the browser. It holds the verifier behind `challenge`, so only it can redeem the code.
   if (path === '/auth/desktop' && req.method === 'GET') {
     const provider = configured(url.searchParams.get('provider')), challenge = url.searchParams.get('challenge') || '';
-    if (!/^[\w-]{43}$/.test(challenge)) throw problem('Start sign-in from the Weaver app');
+    if (!/^[\w-]{43}$/.test(challenge)) throw problem('Start sign-in from the better-pr app');
     const started = begin(provider, null, '');
     db.prepare('INSERT INTO desktop_logins(state_hash,challenge,provider,expires_at) VALUES(?,?,?,?)').run(digest(started.state), challenge, provider, started.expires);
     return redirect(res, started.url, started.headers);
@@ -151,18 +151,18 @@ async function route(req, res) {
   if (callback && req.method === 'GET') {
     const provider = callback[1], name = PROVIDER_NAME[provider], code = url.searchParams.get('code');
     const row = db.prepare('SELECT * FROM oauth_states WHERE state_hash=? AND provider=?').get(digest(url.searchParams.get('state') || ''), provider);
-    const spent = cookie('weaver_oauth', '', { maxAge: 0, secure });
+    const spent = cookie('better_pr_oauth', '', { maxAge: 0, secure });
     // Another browser's link, or one too old to know where it came from.
-    if (!row || !safeEqual(row.nonce_hash, digest(readCookie(req, 'weaver_oauth') || ''))) return redirect(res, '/?auth=expired');
+    if (!row || !safeEqual(row.nonce_hash, digest(readCookie(req, 'better_pr_oauth') || ''))) return redirect(res, '/?auth=expired');
     db.prepare('DELETE FROM oauth_states WHERE state_hash=?').run(row.state_hash);
     const desktop = db.prepare('SELECT 1 FROM desktop_logins WHERE state_hash=?').get(row.state_hash);
     const stop = (reason, title, text) => {
       if (!desktop) return redirect(res, `/?auth=${reason}${row.return_to}`, { 'Set-Cookie': spent });
       db.prepare('DELETE FROM desktop_logins WHERE state_hash=?').run(row.state_hash);
-      return page(res, 200, title, text, { href: `weaver://auth?error=${reason}`, label: 'Open Weaver' });
+      return page(res, 200, title, text, { href: `better-pr://auth?error=${reason}`, label: 'Open better-pr' });
     };
-    if (url.searchParams.get('error') === 'access_denied') return stop('cancelled', 'Cancelled', `Weaver was not given access to ${name}. You can close this tab.`);
-    if (row.expires_at < Date.now()) return stop('expired', 'That took too long', 'Go back to Weaver and try again.');
+    if (url.searchParams.get('error') === 'access_denied') return stop('cancelled', 'Cancelled', `better-pr was not given access to ${name}. You can close this tab.`);
+    if (row.expires_at < Date.now()) return stop('expired', 'That took too long', 'Go back to better-pr and try again.');
     let account, memberId;
     try {
       if (!code) throw new Error(`${name} sent no code: ${url.searchParams.get('error')}`);
@@ -172,24 +172,24 @@ async function route(req, res) {
     } catch (error) {
       if (error.status === 409) return stop('busy');
       console.error('Sign-in failed:', error);
-      return stop('failed', 'Could not sign in', `${name} did not complete the sign-in. Go back to Weaver and try again.`);
+      return stop('failed', 'Could not sign in', `${name} did not complete the sign-in. Go back to better-pr and try again.`);
     }
     if (desktop) {
       const handoff = randomToken();
       db.prepare('UPDATE desktop_logins SET code_hash=?,account=?,expires_at=? WHERE state_hash=?')
         .run(digest(handoff), cipher.encrypt(JSON.stringify(account)), Date.now() + 120_000, row.state_hash);
-      return page(res, 200, `${name} approved`, 'You can close this tab and go back to Weaver.', { href: `weaver://auth?code=${handoff}`, label: 'Open Weaver' });
+      return page(res, 200, `${name} approved`, 'You can close this tab and go back to better-pr.', { href: `better-pr://auth?code=${handoff}`, label: 'Open better-pr' });
     }
     ctx.access.clear();
-    db.prepare('DELETE FROM sessions WHERE token_hash=?').run(digest(readCookie(req, 'weaver_session') || ''));
+    db.prepare('DELETE FROM sessions WHERE token_hash=?').run(digest(readCookie(req, 'better_pr_session') || ''));
     const session = createSession(db, memberId);
-    return redirect(res, `/${row.return_to}`, { 'Set-Cookie': [cookie('weaver_session', session.token, { secure }),
-      cookie('weaver_csrf', session.csrf, { secure }), spent] });
+    return redirect(res, `/${row.return_to}`, { 'Set-Cookie': [cookie('better_pr_session', session.token, { secure }),
+      cookie('better_pr_csrf', session.csrf, { secure }), spent] });
   }
 
   if (!path.startsWith('/api/')) throw problem('Not found', 404);
   if (path === '/api/bootstrap' && req.method === 'GET') {
-    const user = sessionFor(db, bearer(req) || readCookie(req, 'weaver_session'));
+    const user = sessionFor(db, bearer(req) || readCookie(req, 'better_pr_session'));
     const providers = ['github','gitlab'].filter(p => config[p].clientId && config[p].clientSecret);
     if (!user) return send(res, 200, { signedIn: false, providers });
     const identities = db.prepare('SELECT provider,login FROM identities WHERE member_id=?').all(user.id);
@@ -206,8 +206,8 @@ async function route(req, res) {
   }
   if (path === '/api/signout' && req.method === 'POST') {
     mutation(req, user);
-    db.prepare('DELETE FROM sessions WHERE token_hash=?').run(digest(bearer(req) || readCookie(req, 'weaver_session')));
-    return send(res, 200, { ok: true }, { 'Set-Cookie': [cookie('weaver_session', '', { maxAge: 0, secure }), cookie('weaver_csrf', '', { maxAge: 0, secure })] });
+    db.prepare('DELETE FROM sessions WHERE token_hash=?').run(digest(bearer(req) || readCookie(req, 'better_pr_session')));
+    return send(res, 200, { ok: true }, { 'Set-Cookie': [cookie('better_pr_session', '', { maxAge: 0, secure }), cookie('better_pr_csrf', '', { maxAge: 0, secure })] });
   }
   if (path === '/api/watches' && req.method === 'POST') {
     mutation(req, user);
@@ -364,8 +364,8 @@ async function route(req, res) {
 
 async function csrfFor(req) {
   // The token is exposed only through this same-origin authenticated endpoint.
-  const token = readCookie(req, 'weaver_csrf');
-  const user = sessionFor(db, readCookie(req, 'weaver_session'));
+  const token = readCookie(req, 'better_pr_csrf');
+  const user = sessionFor(db, readCookie(req, 'better_pr_session'));
   return token && user && safeEqual(digest(token), user.csrf_hash) ? token : null;
 }
 

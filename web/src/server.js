@@ -20,7 +20,7 @@ function staticFile(res, name) {
 const app = createApp({ db, env: process.env, staticFile });
 const server = createServer((req, res) => app.handle(req, res));
 server.listen(Number(process.env.PORT || 3333), process.env.HOST || '127.0.0.1',
-  () => console.log(`Weaver web listening at ${process.env.BASE_URL || 'http://localhost:3333'}`));
+  () => console.log(`better-pr web listening at ${process.env.BASE_URL || 'http://localhost:3333'}`));
 const timer = setInterval(() => app.due().catch(console.error), 15_000);
 timer.unref();
 app.due().catch(console.error);

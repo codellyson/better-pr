@@ -1,11 +1,11 @@
 [package]
-name = "weaver"
+name = "better-pr"
 description = "Review merge requests and ship them"
 version = "0.1.0"
 edition = "2021"
 
 [lib]
-name = "weaver_lib"
+name = "better_pr_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

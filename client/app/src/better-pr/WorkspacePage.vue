@@ -103,7 +103,7 @@ const setWatch = (repo: Repository, method: 'POST' | 'DELETE') => act(`${repo.pr
           {{ matches.length - LIMIT }} more. Search to narrow them down.
         </p>
         <p v-else-if="!matches.length && query" class="text-muted">
-          No repository matches. If it belongs to a GitHub organization, an owner may need to approve Weaver first.
+          No repository matches. If it belongs to a GitHub organization, an owner may need to approve better-pr first.
         </p>
       </div>
     </section>

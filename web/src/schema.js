@@ -46,7 +46,7 @@ const SCHEMA = `
       PRIMARY KEY(provider, delivery_id)
     );`;
 
-/** Creates the tables, and moves a database from when Weaver had invitations, roles and one shared repository list. */
+/** Creates the tables, and moves a database from when better-pr had invitations, roles and one shared repository list. */
 export function migrate(db) {
   const columns = table => db.prepare(`PRAGMA table_info(${table})`).all().map(column => column.name);
   // Half-finished sign-ins last ten minutes: dropping them only means starting again.

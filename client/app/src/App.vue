@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import LoadingState from './components/LoadingState.vue'
 import { onScopeDispose, watch } from 'vue'
-import { watchRuns } from './weaver/runs'
-import { loadSession, session, sessionError } from './weaver/session'
-import AccountNotice from './weaver/AccountNotice.vue'
-import SignInPage from './weaver/SignInPage.vue'
+import { watchRuns } from './better-pr/runs'
+import { loadSession, session, sessionError } from './better-pr/session'
+import AccountNotice from './better-pr/AccountNotice.vue'
+import SignInPage from './better-pr/SignInPage.vue'
 
 loadSession()
 
@@ -18,14 +18,14 @@ onScopeDispose(() => stop?.())
 
 <template>
   <UApp>
-    <UEmpty v-if="sessionError && !session" variant="naked" icon="i-ph-plugs-duotone" title="Can't reach Weaver" class="pt-[20vh]" :description="sessionError">
+    <UEmpty v-if="sessionError && !session" variant="naked" icon="i-ph-plugs-duotone" title="Can't reach better-pr" class="pt-[20vh]" :description="sessionError">
       <template #actions>
         <UButton @click="loadSession()">
           Try again
         </UButton>
       </template>
     </UEmpty>
-    <LoadingState v-else-if="!session" text="Opening Weaver…" class="pt-[20vh]" />
+    <LoadingState v-else-if="!session" text="Opening better-pr…" class="pt-[20vh]" />
     <SignInPage v-else-if="!session.signedIn" />
     <template v-else>
       <AccountNotice />

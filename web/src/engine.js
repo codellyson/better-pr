@@ -117,7 +117,7 @@ async function advance(ctx, run) {
     let promotion = await findPromotion(ctx, owner, run.provider, run.repo, run.id);
     if (!promotion) {
       if (stopBeforeAction(ctx, run)) return;
-      try { promotion = await createPromotion(ctx, owner, run.provider, run.repo, `Promote dev to production [Weaver ${run.id}]`); }
+      try { promotion = await createPromotion(ctx, owner, run.provider, run.repo, `Promote dev to production [better-pr ${run.id}]`); }
       catch (error) {
         if (error.status && error.status < 500) throw error;
         schedule(db, run.id, 15_000);

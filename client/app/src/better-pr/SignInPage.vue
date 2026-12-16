@@ -9,7 +9,7 @@ import { session } from './session'
   <main class="mx-auto max-w-88 flex flex-col gap-5 px-4 pt-[18vh]">
     <div>
       <h1 class="text-xl font-semibold">
-        Sign in to Weaver
+        Sign in to better-pr
       </h1>
       <p class="mt-1 text-sm text-muted">
         Review merge requests one scope at a time, then ship them.
@@ -18,7 +18,7 @@ import { session } from './session'
 
     <div v-if="isDesktop && connecting" class="flex flex-col items-start gap-3 text-sm">
       <p role="status">
-        Approve Weaver on {{ PROVIDER_NAME[connecting] }} in your browser. This window updates by itself.
+        Approve better-pr on {{ PROVIDER_NAME[connecting] }} in your browser. This window updates by itself.
       </p>
       <UButton color="neutral" variant="outline" @click="cancelConnect()">
         Cancel

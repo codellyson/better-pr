@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 test('OAuth secret upload sends only the selected pair to the configured Cloudflare account', () => {
-  const root = mkdtempSync(join(tmpdir(), 'weaver-secrets-test-'));
+  const root = mkdtempSync(join(tmpdir(), 'better-pr-secrets-test-'));
   try {
     const script = join(root, 'scripts/upload-oauth-secrets.mjs');
     const cf = join(root, 'node_modules/.bin/cf');

@@ -6,10 +6,10 @@ export const router = createRouter({
   history: createWebHashHistory(),
   scrollBehavior: (_to, _from, saved) => saved ?? { top: 0 },
   routes: [
-    { path: '/', component: () => import('./weaver/InboxPage.vue') },
-    { path: REQUEST_PATH, component: () => import('./weaver/ReviewPage.vue'), props: route => ({ sourceRef: refFromRoute(route) }) },
-    { path: '/activity', component: () => import('./weaver/ActivityPage.vue') },
-    { path: '/workspace', component: () => import('./weaver/WorkspacePage.vue') },
+    { path: '/', component: () => import('./better-pr/InboxPage.vue') },
+    { path: REQUEST_PATH, component: () => import('./better-pr/ReviewPage.vue'), props: route => ({ sourceRef: refFromRoute(route) }) },
+    { path: '/activity', component: () => import('./better-pr/ActivityPage.vue') },
+    { path: '/workspace', component: () => import('./better-pr/WorkspacePage.vue') },
     { path: '/:rest(.*)', redirect: '/' },
   ],
 })

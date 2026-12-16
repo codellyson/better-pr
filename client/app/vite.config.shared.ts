@@ -30,7 +30,7 @@ export function features(flags: { llm: boolean, embed: boolean, local?: boolean 
   }
 }
 
-/** Nuxt UI with Weaver's green and Phosphor icons. Icons are bundled: the CSP blocks icon servers. */
+/** Nuxt UI with better-pr's green and Phosphor icons. Icons are bundled: the CSP blocks icon servers. */
 export function nuxtUI() {
   return ui({
     // `state/dark.ts` already owns the `dark` class.

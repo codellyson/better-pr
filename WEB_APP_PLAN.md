@@ -1,4 +1,4 @@
-# Weaver web app plan
+# better-pr web app plan
 
 Status: first web implementation in `web/`; provider-connected pilot remains to be done.
 
@@ -14,7 +14,7 @@ Status: first web implementation in `web/`; provider-connected pilot remains to 
 
 ## Product job
 
-An engineer opens Weaver from any device, sees the requests they can act on, chooses a destination, and can leave while Weaver waits for checks and finishes the merge. The result is a precise outcome: merged on dev, live on production, or stopped with a reason and a next action. Production is always an explicit choice.
+An engineer opens better-pr from any device, sees the requests they can act on, chooses a destination, and can leave while better-pr waits for checks and finishes the merge. The result is a precise outcome: merged on dev, live on production, or stopped with a reason and a next action. Production is always an explicit choice.
 
 ## Experience direction
 

@@ -73,7 +73,7 @@ export async function toPayload(ref: RequestRef, review: ReviewResponse): Promis
   }
 }
 
-/** A GitHub or GitLab request, read through the Weaver server with the signed-in person's account. */
+/** A GitHub or GitLab request, read through the better-pr server with the signed-in person's account. */
 export function createRequestSource(ref: RequestRef): DiffSource {
   const query = requestQuery(ref)
   return {

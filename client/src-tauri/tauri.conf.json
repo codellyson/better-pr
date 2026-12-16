@@ -1,8 +1,8 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "Weaver",
+  "productName": "better-pr",
   "version": "0.1.0",
-  "identifier": "com.kreativekorna.weaver",
+  "identifier": "com.kreativekorna.better-pr",
   "build": {
     "frontendDist": "../app/dist",
     "devUrl": "http://localhost:5173",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Weaver",
+        "title": "better-pr",
         "width": 1280,
         "height": 820,
         "minWidth": 720,
@@ -32,6 +32,6 @@
     "macOS": { "signingIdentity": "-" }
   },
   "plugins": {
-    "deep-link": { "desktop": { "schemes": ["weaver"] } }
+    "deep-link": { "desktop": { "schemes": ["better-pr"] } }
   }
 }

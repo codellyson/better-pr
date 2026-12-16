@@ -1,4 +1,4 @@
-// Weaver against a pretend GitLab: sign in, review and merge without touching a real repository.
+// better-pr against a pretend GitLab: sign in, review and merge without touching a real repository.
 // node scripts/demo.mjs [request.json]
 import { readFileSync } from 'node:fs';
 import { startFakeGitLab } from '../test/fake-gitlab.js';

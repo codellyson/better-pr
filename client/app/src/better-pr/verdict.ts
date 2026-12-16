@@ -29,7 +29,7 @@ export function verdictOf(status: RequestStatus): Verdict {
   if (status.draft)
     return no(`Draft. Mark it ready on ${provider} first.`, 'muted')
   if (status.target !== 'dev')
-    return no(`Targets ${status.target}. Weaver ships requests into dev.`, 'muted')
+    return no(`Targets ${status.target}. better-pr ships requests into dev.`, 'muted')
   if (status.checks.state === 'failed')
     return no('Checks failed. Push a fix to ship this.')
   if (status.checks.state === 'manual')
@@ -39,8 +39,8 @@ export function verdictOf(status: RequestStatus): Verdict {
   if (status.mergeable === false)
     return no(MERGE_STATUS[status.mergeStatus ?? ''] ?? `${provider} can't merge this yet.`)
   if (status.mergeable === null || status.checks.state === 'pending')
-    return { tone: 'busy', text: 'Checks are running. Weaver merges once they pass.', canShip: true }
+    return { tone: 'busy', text: 'Checks are running. better-pr merges once they pass.', canShip: true }
   if (status.checks.state === 'missing')
-    return { tone: 'busy', text: 'No checks yet. Weaver waits 5 minutes for them, then stops.', canShip: true }
+    return { tone: 'busy', text: 'No checks yet. better-pr waits 5 minutes for them, then stops.', canShip: true }
   return { tone: 'good', text: 'Checks passed', canShip: true }
 }

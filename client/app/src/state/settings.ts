@@ -14,7 +14,7 @@ export interface Settings {
 const defaultSettings: Settings = {
   githubToken: '',
   llm: defaultLlmSettings,
-  // Only English ships with Weaver, whatever the browser prefers.
+  // Only English ships with better-pr, whatever the browser prefers.
   locale: 'en',
 }
 

@@ -36,7 +36,7 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
     state: state.merged ? 'merged' : 'opened', detailed_merge_status: state.merged ? 'not_open' : state.mergeStatus,
     merge_commit_sha: state.merged ? sha('c') : null, squash_commit_sha: null });
 
-  // The dev -> prd request Weaver opens for a production run.
+  // The dev -> prd request better-pr opens for a production run.
   const promotionRow = () => ({ ...row(), iid: 13, title: state.promotion.title, web_url: `${url}/team/app/-/merge_requests/13`, source_branch: 'dev', target_branch: 'prd',
     sha: state.branches.dev, state: state.promotion.merged ? 'merged' : 'opened', detailed_merge_status: state.promotion.merged ? 'not_open' : 'mergeable',
     merge_commit_sha: state.promotion.merged ? sha('9') : null });
@@ -56,7 +56,7 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
         const link = who => { const to = new URL(at); to.searchParams.set('as', who); return `${to.pathname}${to.search}`.replaceAll('&', '&amp;'); };
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         return res.end(`<!doctype html><title>Pretend GitLab</title><style>body{font:16px/1.8 system-ui;max-width:24rem;margin:15vh auto}</style>
-          <h1>Pretend GitLab</h1><p>Weaver wants to use your account.</p>${state.people.map(p => `<p><a href="${link(p.username)}">Authorize as ${p.name}</a>${p.access ? '' : ' (no access to team/app)'}</p>`).join('')}
+          <h1>Pretend GitLab</h1><p>better-pr wants to use your account.</p>${state.people.map(p => `<p><a href="${link(p.username)}">Authorize as ${p.name}</a>${p.access ? '' : ' (no access to team/app)'}</p>`).join('')}
           <p><a href="${link('nobody')}">Cancel</a></p>`);
       }
       if (as === 'nobody' || state.deny) back.searchParams.set('error', 'access_denied');

@@ -34,7 +34,7 @@ for (const name of ['TOKEN_ENCRYPTION_KEY', 'GITHUB_CLIENT_ID', 'GITHUB_CLIENT_S
   delete childEnv[name];
 }
 
-const directory = mkdtempSync(join(tmpdir(), 'weaver-oauth-'));
+const directory = mkdtempSync(join(tmpdir(), 'better-pr-oauth-'));
 try {
   const bodyFile = join(directory, 'secrets.json');
   writeFileSync(bodyFile, JSON.stringify({

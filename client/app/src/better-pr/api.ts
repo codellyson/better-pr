@@ -93,7 +93,7 @@ async function webRequest(path: string, method: string, body?: unknown): Promise
   return { status: response.status, body: await response.json().catch(() => null) }
 }
 
-/** One call to the Weaver server, from the browser or through the desktop app. */
+/** One call to the better-pr server, from the browser or through the desktop app. */
 export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const response = await (isDesktop ? desktopRequest : webRequest)(path, method, body)
   if (response.status >= 200 && response.status < 300)
@@ -103,7 +103,7 @@ export async function api<T>(path: string, method = 'GET', body?: unknown): Prom
     onSignedOut()
   if (failure?.reconnect)
     reportLost([failure.reconnect])
-  throw new ApiError(failure?.error ?? `Weaver answered ${response.status}`, response.status)
+  throw new ApiError(failure?.error ?? `better-pr answered ${response.status}`, response.status)
 }
 
 export function requestQuery({ provider, repo, number }: { provider: string, repo: string, number: number | string }): string {

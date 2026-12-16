@@ -4,7 +4,7 @@ const enc = encodeURIComponent;
 export const PROVIDER_NAME = { github: 'GitHub', gitlab: 'GitLab' };
 const jsonHeaders = { Accept: 'application/json', 'Content-Type': 'application/json' };
 const gitlabURL = config => config.gitlab?.url || 'https://gitlab.com';
-const githubHeaders = { 'User-Agent': 'Weaver', 'X-GitHub-Api-Version': '2022-11-28' };
+const githubHeaders = { 'User-Agent': 'better-pr', 'X-GitHub-Api-Version': '2022-11-28' };
 
 export class ProviderError extends Error {
   constructor(message, status = 502, reconnect) { super(message); this.status = status; this.reconnect = reconnect; }
@@ -274,12 +274,12 @@ export async function mergeRequest(ctx, memberId, item, sha) {
 
 export async function findPromotion(ctx, memberId, provider, repo, runId) {
   const rows = await listRequests(ctx, memberId, provider, repo);
-  return rows.find(x => x.source === 'dev' && x.target === 'prd' && x.title.includes(`[Weaver ${runId}]`)) || null;
+  return rows.find(x => x.source === 'dev' && x.target === 'prd' && x.title.includes(`[better-pr ${runId}]`)) || null;
 }
 
 export async function createPromotion(ctx, memberId, provider, repo, title) {
-  const body = provider === 'github' ? { title, head: 'dev', base: 'prd', body: 'Production promotion started from Weaver.' }
-    : { title, source_branch: 'dev', target_branch: 'prd', description: 'Production promotion started from Weaver.' };
+  const body = provider === 'github' ? { title, head: 'dev', base: 'prd', body: 'Production promotion started from better-pr.' }
+    : { title, source_branch: 'dev', target_branch: 'prd', description: 'Production promotion started from better-pr.' };
   const path = provider === 'github' ? `/repos/${repo}/pulls` : `/projects/${enc(repo)}/merge_requests`;
   return normalize(provider, repo, await api(ctx.db, ctx.cipher, ctx.config, memberId, provider, path, { method: 'POST', body: JSON.stringify(body) }));
 }

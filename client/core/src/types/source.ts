@@ -6,7 +6,7 @@ import { parseTarget } from '../local/target'
 
 /** Identifies one diff, whatever produced it. Persisted on `DiffsPayload.ref`. */
 export const SourceRefSchema = v.variant('kind', [
-  /** A pull or merge request read through the Weaver server; `repo` is the full path, GitLab subgroups included. */
+  /** A pull or merge request read through the better-pr server; `repo` is the full path, GitLab subgroups included. */
   v.object({ kind: v.literal('request'), provider: v.picklist(['github', 'gitlab']), repo: v.string(), number: v.string() }),
   v.object({ kind: v.literal('github-pr'), owner: v.string(), repo: v.string(), number: v.string() }),
   /** What `head` adds since it forked from `base` (`base...head`); either may be a branch, tag or sha. */

@@ -2,7 +2,7 @@
 
 Weaver is a macOS menu bar app for merging GitLab merge requests and GitHub pull requests. It waits for checks, merges into the target branch, and can promote `dev` to production when you choose that route. The activity view shows each step and any reason a run stopped.
 
-This describes the original SwiftUI app. The new Weaver, one interface for the web and a desktop app with browser sign-in, lives in [`client/`](client/) and runs on the server in [`web/`](web/).
+This describes the original SwiftUI app. Its successor is better-pr, one interface for the web and a desktop app with browser sign-in. It lives in [`client/`](client/) and runs on the server in [`web/`](web/).
 
 ## Requirements
 

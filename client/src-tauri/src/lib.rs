@@ -8,13 +8,13 @@ use tauri::{AppHandle, Emitter, Manager, State, Url};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_opener::OpenerExt;
 
-/// Set WEAVER_SERVER when building to point the app at another Weaver server.
-const SERVER: &str = match option_env!("WEAVER_SERVER") {
+/// Set BETTER_PR_SERVER when building to point the app at another better-pr server.
+const SERVER: &str = match option_env!("BETTER_PR_SERVER") {
     Some(server) => server,
     None => "https://weaver.passalong.dev",
 };
 
-struct Weaver {
+struct Shell {
     http: reqwest::Client,
     token: Mutex<Option<String>>,
     /// The secret half of a sign-in waiting in the browser. Only its hash leaves the app,
@@ -34,7 +34,7 @@ fn text(error: impl std::fmt::Display) -> String {
 
 /// One Keychain item per server, so a local build never sends a live session elsewhere.
 fn keychain() -> Result<keyring::Entry, String> {
-    keyring::Entry::new("com.kreativekorna.weaver", SERVER).map_err(text)
+    keyring::Entry::new("com.kreativekorna.better-pr", SERVER).map_err(text)
 }
 
 fn offline(_: reqwest::Error) -> String {
@@ -46,16 +46,16 @@ fn api_url(path: &str) -> Result<Url, String> {
     let server = Url::parse(SERVER).map_err(text)?;
     let url = server.join(path).map_err(text)?;
     if url.origin() != server.origin() || !url.path().starts_with("/api/") {
-        return Err("Not a Weaver API path".into());
+        return Err("Not a better-pr API path".into());
     }
     Ok(url)
 }
 
 #[tauri::command]
-async fn api(weaver: State<'_, Weaver>, path: String, method: String, body: Option<Value>) -> Result<Reply, String> {
+async fn api(shell: State<'_, Shell>, path: String, method: String, body: Option<Value>) -> Result<Reply, String> {
     let method = method.parse::<reqwest::Method>().map_err(text)?;
-    let mut request = weaver.http.request(method, api_url(&path)?);
-    let token = weaver.token.lock().unwrap().clone();
+    let mut request = shell.http.request(method, api_url(&path)?);
+    let token = shell.token.lock().unwrap().clone();
     if let Some(token) = token {
         request = request.bearer_auth(token);
     }
@@ -67,25 +67,25 @@ async fn api(weaver: State<'_, Weaver>, path: String, method: String, body: Opti
 }
 
 #[tauri::command]
-fn sign_in(app: AppHandle, weaver: State<'_, Weaver>, provider: String) -> Result<(), String> {
+fn sign_in(app: AppHandle, shell: State<'_, Shell>, provider: String) -> Result<(), String> {
     let mut random = [0u8; 32];
     getrandom::fill(&mut random).map_err(text)?;
     let verifier = URL_SAFE_NO_PAD.encode(random);
     let mut url = Url::parse(SERVER).map_err(text)?;
     url.set_path("/auth/desktop");
     url.query_pairs_mut().append_pair("provider", &provider).append_pair("challenge", &challenge(&verifier));
-    *weaver.verifier.lock().unwrap() = Some(verifier);
+    *shell.verifier.lock().unwrap() = Some(verifier);
     app.opener().open_url(url, None::<&str>).map_err(text)
 }
 
 #[tauri::command]
-fn cancel_sign_in(weaver: State<'_, Weaver>) {
-    *weaver.verifier.lock().unwrap() = None;
+fn cancel_sign_in(shell: State<'_, Shell>) {
+    *shell.verifier.lock().unwrap() = None;
 }
 
 #[tauri::command]
-fn sign_out(weaver: State<'_, Weaver>) -> Result<(), String> {
-    *weaver.token.lock().unwrap() = None;
+fn sign_out(shell: State<'_, Shell>) -> Result<(), String> {
+    *shell.token.lock().unwrap() = None;
     match keychain()?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(error) => Err(text(error)),
@@ -96,9 +96,9 @@ fn challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(verifier))
 }
 
-/// What `weaver://auth?code=…` or `weaver://auth?error=…` brings back, and nothing else a link might carry.
+/// What `better-pr://auth?code=…` or `better-pr://auth?error=…` brings back, and nothing else a link might carry.
 fn answer_from(url: &Url) -> Option<Result<String, String>> {
-    if url.scheme() != "weaver" || url.host_str() != Some("auth") {
+    if url.scheme() != "better-pr" || url.host_str() != Some("auth") {
         return None;
     }
     url.query_pairs().find_map(|(key, value)| match key.as_ref() {
@@ -109,13 +109,13 @@ fn answer_from(url: &Url) -> Option<Result<String, String>> {
 }
 
 async fn finish_sign_in(app: &AppHandle, code: String, verifier: String) -> Result<(), String> {
-    let weaver = app.state::<Weaver>();
-    let mut request = weaver
+    let shell = app.state::<Shell>();
+    let mut request = shell
         .http
         .post(format!("{SERVER}/auth/desktop/token"))
         .json(&json!({ "code": code, "verifier": verifier }));
     // Signed in already: the account joins this session instead of starting another.
-    let current = weaver.token.lock().unwrap().clone();
+    let current = shell.token.lock().unwrap().clone();
     if let Some(token) = current {
         request = request.bearer_auth(token);
     }
@@ -127,7 +127,7 @@ async fn finish_sign_in(app: &AppHandle, code: String, verifier: String) -> Resu
     }
     if let Some(token) = body["token"].as_str() {
         keychain()?.set_password(token).map_err(text)?;
-        *weaver.token.lock().unwrap() = Some(token.into());
+        *shell.token.lock().unwrap() = Some(token.into());
     }
     Ok(())
 }
@@ -135,7 +135,7 @@ async fn finish_sign_in(app: &AppHandle, code: String, verifier: String) -> Resu
 fn open_link(app: &AppHandle, url: &Url) {
     let Some(answer) = answer_from(url) else { return };
     // A link this app did not ask for must not sign anyone in, and each request is answered once.
-    let Some(verifier) = app.state::<Weaver>().verifier.lock().unwrap().take() else { return };
+    let Some(verifier) = app.state::<Shell>().verifier.lock().unwrap().take() else { return };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let result = match answer {
@@ -154,7 +154,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_deep_link::init())
-        .manage(Weaver {
+        .manage(Shell {
             http: reqwest::Client::builder().timeout(Duration::from_secs(60)).build().expect("http client"),
             token: Mutex::new(keychain().and_then(|entry| entry.get_password().map_err(text)).ok()),
             verifier: Mutex::new(None),
@@ -166,7 +166,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![api, sign_in, cancel_sign_in, sign_out])
         .run(tauri::generate_context!())
-        .expect("error while running Weaver");
+        .expect("error while running better-pr");
 }
 
 #[cfg(test)]
@@ -184,10 +184,10 @@ mod tests {
     #[test]
     fn reads_answers_only_from_the_sign_in_link() {
         let code = |url: &str| answer_from(&Url::parse(url).unwrap());
-        assert_eq!(code("weaver://auth?code=abc"), Some(Ok("abc".into())));
-        assert_eq!(code("weaver://auth?error=cancelled"), Some(Err("cancelled".into())));
-        assert_eq!(code("weaver://other?code=abc"), None);
-        assert_eq!(code("weaver://auth"), None);
+        assert_eq!(code("better-pr://auth?code=abc"), Some(Ok("abc".into())));
+        assert_eq!(code("better-pr://auth?error=cancelled"), Some(Err("cancelled".into())));
+        assert_eq!(code("better-pr://other?code=abc"), None);
+        assert_eq!(code("better-pr://auth"), None);
     }
 
     #[test]

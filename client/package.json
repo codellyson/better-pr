@@ -1,10 +1,10 @@
 {
-  "name": "weaver-client",
+  "name": "better-pr-client",
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "pnpm -F @weaver/app dev",
-    "build": "pnpm -F @weaver/app build",
+    "dev": "pnpm -F @better-pr/app dev",
+    "build": "pnpm -F @better-pr/app build",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "tauri": "tauri"

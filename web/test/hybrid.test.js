@@ -38,7 +38,7 @@ async function setup(t) {
     const start = await fetch(`${base}/auth/desktop?provider=gitlab&challenge=${challenge}`, { redirect: 'manual' });
     return browse(start.headers.get('location'), start.headers.getSetCookie()[0].split(';')[0]);
   }
-  const desktopCode = async () => (await (await desktopSignIn()).text()).match(/weaver:\/\/auth\?code=([\w-]+)/)[1];
+  const desktopCode = async () => (await (await desktopSignIn()).text()).match(/better-pr:\/\/auth\?code=([\w-]+)/)[1];
   const redeem = (code, verifier = 'v'.repeat(43), token) => fetch(`${base}/auth/desktop/token`, { method: 'POST',
     headers: token ? { Authorization: `Bearer ${token}` } : {}, body: JSON.stringify({ code, verifier }) });
   // Signs in as someone from the desktop app, following team/app, and returns how they call the API.
@@ -84,11 +84,11 @@ test('cancelling and provider failures go back to where sign-in started', async 
   const { gitlab, db, startWeb, desktopSignIn } = await setup(t);
   gitlab.state.deny = true;
   assert.equal((await startWeb('', '#/workspace')).headers.get('location'), '/?auth=cancelled#/workspace');
-  assert.match(await (await desktopSignIn()).text(), /weaver:\/\/auth\?error=cancelled/);
+  assert.match(await (await desktopSignIn()).text(), /better-pr:\/\/auth\?error=cancelled/);
   gitlab.state.deny = false; gitlab.state.down = true;
   t.mock.method(console, 'error', () => {});
   assert.equal((await startWeb()).headers.get('location'), '/?auth=failed');
-  assert.match(await (await desktopSignIn()).text(), /weaver:\/\/auth\?error=failed/);
+  assert.match(await (await desktopSignIn()).text(), /better-pr:\/\/auth\?error=failed/);
   assert.deepEqual(counts(db), [0, 0, 0]);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM oauth_states').get().n + db.prepare('SELECT COUNT(*) AS n FROM desktop_logins').get().n, 0);
 });
