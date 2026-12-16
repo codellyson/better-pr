@@ -1,7 +1,5 @@
 <script setup lang="ts">
 import type { Provider } from './api'
-import ActionButton from '@antfu/design/components/Action/ActionButton.vue'
-import FormSearchField from '@antfu/design/components/Form/FormSearchField.vue'
 import { computed, reactive, ref } from 'vue'
 import { useDocumentTitle } from '../composables/useDocumentTitle'
 import { api, messageOf, PROVIDER_NAME } from './api'
@@ -81,8 +79,8 @@ const createInvite = () => act('invite', async () => {
 
 <template>
   <AppNav />
-  <main class="mxa max-w-3xl w-full flex flex-col gap-8 px-4 py-5 text-sm">
-    <p v-if="error" class="color-error-500" role="alert">
+  <main class="mx-auto max-w-3xl w-full flex flex-col gap-8 px-4 py-5 text-sm">
+    <p v-if="error" class="text-error" role="alert">
       {{ error }}
     </p>
 
@@ -90,35 +88,35 @@ const createInvite = () => act('invite', async () => {
       <h2 class="mb-2 font-semibold">
         Repositories
       </h2>
-      <ul v-if="watches.length" class="border border-base rounded-lg">
-        <li v-for="watch in watches" :key="`${watch.provider}:${watch.path}`" class="flex items-center gap-3 border-b border-base px-4 py-2 last:border-b-0">
-          <span class="min-w-0 flex-1 break-words">{{ watch.path }} <span class="color-muted">{{ PROVIDER_NAME[watch.provider] }}</span></span>
-          <ActionButton v-if="admin" size="sm" :disabled="!!busy" @click="setWatch(watch, 'DELETE')">
+      <ul v-if="watches.length" class="border border-default rounded-lg">
+        <li v-for="watch in watches" :key="`${watch.provider}:${watch.path}`" class="flex items-center gap-3 border-b border-default px-4 py-2 last:border-b-0">
+          <span class="min-w-0 flex-1 break-words">{{ watch.path }} <span class="text-muted">{{ PROVIDER_NAME[watch.provider] }}</span></span>
+          <UButton color="neutral" variant="outline" v-if="admin" size="sm" :disabled="!!busy" @click="setWatch(watch, 'DELETE')">
             Remove
-          </ActionButton>
+          </UButton>
         </li>
       </ul>
-      <p v-else class="color-muted">
+      <p v-else class="text-muted">
         {{ admin ? 'None yet. Add the ones your team reviews below.' : 'None yet. An admin can add them.' }}
       </p>
 
       <div v-if="admin" class="mt-4 flex flex-col gap-2">
-        <FormSearchField v-model="query" placeholder="Find a repository to add" />
-        <ul v-if="matches.length" class="max-h-80 overflow-auto border border-base rounded-lg">
-          <li v-for="repo in matches.slice(0, LIMIT)" :key="`${repo.provider}:${repo.path}`" class="flex items-center gap-3 border-b border-base px-4 py-2 last:border-b-0">
-            <span class="min-w-0 flex-1 break-words">{{ repo.path }} <span class="color-muted">{{ PROVIDER_NAME[repo.provider] }}</span></span>
-            <ActionButton size="sm" :disabled="!!busy" @click="setWatch(repo, 'POST')">
+        <UInput v-model="query" type="search" icon="i-ph-magnifying-glass" placeholder="Find a repository to add" />
+        <ul v-if="matches.length" class="max-h-80 overflow-auto border border-default rounded-lg">
+          <li v-for="repo in matches.slice(0, LIMIT)" :key="`${repo.provider}:${repo.path}`" class="flex items-center gap-3 border-b border-default px-4 py-2 last:border-b-0">
+            <span class="min-w-0 flex-1 break-words">{{ repo.path }} <span class="text-muted">{{ PROVIDER_NAME[repo.provider] }}</span></span>
+            <UButton color="neutral" variant="outline" size="sm" :disabled="!!busy" @click="setWatch(repo, 'POST')">
               Add
-            </ActionButton>
+            </UButton>
           </li>
         </ul>
-        <p v-if="listing.size" class="color-muted" role="status">
+        <p v-if="listing.size" class="text-muted" role="status">
           Loading your repositories…
         </p>
-        <p v-else-if="matches.length > LIMIT" class="color-muted">
+        <p v-else-if="matches.length > LIMIT" class="text-muted">
           {{ matches.length - LIMIT }} more. Search to narrow them down.
         </p>
-        <p v-else-if="!matches.length && query" class="color-muted">
+        <p v-else-if="!matches.length && query" class="text-muted">
           No repository matches. If it belongs to a GitHub organization, an owner may need to approve Weaver first.
         </p>
       </div>
@@ -128,18 +126,18 @@ const createInvite = () => act('invite', async () => {
       <h2 class="mb-2 font-semibold">
         Your accounts
       </h2>
-      <ul class="border border-base rounded-lg">
-        <li v-for="provider in session?.providers" :key="provider" class="flex items-center gap-3 border-b border-base px-4 py-2 last:border-b-0">
-          <span class="flex-1">{{ PROVIDER_NAME[provider] }} <span v-if="loginOf(provider)" class="color-muted">{{ loginOf(provider) }}</span></span>
-          <a v-if="isDesktop" :href="website" class="btn-action-sm">{{ loginOf(provider) ? 'Reconnect' : 'Connect' }} on the website</a>
-          <ActionButton v-else size="sm" :disabled="!!busy" @click="connect(provider)">
+      <ul class="border border-default rounded-lg">
+        <li v-for="provider in session?.providers" :key="provider" class="flex items-center gap-3 border-b border-default px-4 py-2 last:border-b-0">
+          <span class="flex-1">{{ PROVIDER_NAME[provider] }} <span v-if="loginOf(provider)" class="text-muted">{{ loginOf(provider) }}</span></span>
+          <UButton v-if="isDesktop" :href="website" size="sm" color="neutral" variant="outline">{{ loginOf(provider) ? 'Reconnect' : 'Connect' }} on the website</UButton>
+          <UButton color="neutral" variant="outline" v-else size="sm" :disabled="!!busy" @click="connect(provider)">
             {{ loginOf(provider) ? 'Reconnect' : 'Connect' }}
-          </ActionButton>
+          </UButton>
         </li>
       </ul>
-      <ActionButton class="mt-3" :disabled="!!busy" @click="act('signout', signOut)">
+      <UButton color="neutral" variant="outline" class="mt-3" :disabled="!!busy" @click="act('signout', signOut)">
         Sign out
-      </ActionButton>
+      </UButton>
     </section>
 
     <section v-if="admin">
@@ -148,11 +146,11 @@ const createInvite = () => act('invite', async () => {
       </h2>
       <p v-if="invite" class="mb-2">
         Send them this code. It works once, for 7 days.
-        <code class="mt-1 block select-all break-all rounded bg-code p-2">{{ invite }}</code>
+        <code class="mt-1 block select-all break-all rounded bg-muted p-2">{{ invite }}</code>
       </p>
-      <ActionButton :disabled="!!busy" @click="createInvite()">
+      <UButton color="neutral" variant="outline" :disabled="!!busy" @click="createInvite()">
         Create invitation code
-      </ActionButton>
+      </UButton>
     </section>
   </main>
 </template>

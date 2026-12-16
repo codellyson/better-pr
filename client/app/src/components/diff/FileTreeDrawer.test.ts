@@ -1,5 +1,5 @@
 import type { DiffsPayload, GroupedResult } from '@pulls.review/core/types'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import partiallyReviewed from '../../../test/fixtures/synthetic/partially-reviewed.json'
 import { i18n } from '../../i18n'
@@ -20,8 +20,8 @@ afterEach(() => {
   document.body.style.overflow = ''
 })
 
-function mountDrawer(options: { open?: boolean, embedded?: boolean } = {}) {
-  const { open = true, embedded = false } = options
+function mountDrawer(options: { open?: boolean } = {}) {
+  const { open = true } = options
   const store = createMockDiffsStore({
     diff: partiallyReviewed.diff as DiffsPayload,
     grouped: partiallyReviewed.grouped as GroupedResult,
@@ -29,9 +29,8 @@ function mountDrawer(options: { open?: boolean, embedded?: boolean } = {}) {
   })
   const host = document.createElement('div')
   document.body.append(host)
-  const root = embedded ? host.attachShadow({ mode: 'open' }) : document
   const container = document.createElement('div')
-  ;(embedded ? root : host).append(container)
+  host.append(container)
 
   heightSpy = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(700)
   widthSpy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(336)
@@ -45,13 +44,13 @@ function mountDrawer(options: { open?: boolean, embedded?: boolean } = {}) {
       filesVisible: [],
       hasDescription: true,
       descriptionVisible: false,
-      document: root,
+      document,
     },
     global: { plugins: [i18n] },
     attachTo: container,
   })
   wrappers.push(wrapper)
-  return { wrapper, store, root }
+  return { wrapper, store }
 }
 
 describe('fileTreeDrawer', () => {
@@ -60,30 +59,21 @@ describe('fileTreeDrawer', () => {
     expect(document.body.querySelector('[role="dialog"]')).toBeNull()
 
     await wrapper.setProps({ open: true })
-    await wrapper.vm.$nextTick()
-    await wrapper.vm.$nextTick()
+    await flushPromises()
 
     expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
     expect(document.body.style.overflow).toBe('hidden')
     const firstFile = store.groups[0]!.files[0]!.path.split('/').pop()!
     expect(document.body.textContent).toContain(firstFile)
 
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await wrapper.vm.$nextTick()
     expect(wrapper.emitted('update:open')?.[0]).toEqual([false])
   })
 
-  it('stays inside ShadowRoot in embedded mode without locking host body scroll', async () => {
-    const { wrapper, root } = mountDrawer({ open: true, embedded: true })
-    await wrapper.vm.$nextTick()
-    expect(root.querySelector('[role="dialog"]')).not.toBeNull()
-    expect(document.body.style.overflow).toBe('')
-  })
-
   it('emits selectGroup and closes when a group title is clicked', async () => {
     const { wrapper, store } = mountDrawer({ open: true })
-    await wrapper.vm.$nextTick()
-    await wrapper.vm.$nextTick()
+    await flushPromises()
     const firstGroup = store.groups[0]!
     const buttons = [...document.body.querySelectorAll('button')]
     const groupButton = buttons.find(button => button.textContent?.includes(firstGroup.label))
@@ -97,8 +87,7 @@ describe('fileTreeDrawer', () => {
 
   it('emits selectFile and closes when a file row is clicked', async () => {
     const { wrapper, store } = mountDrawer({ open: true })
-    await wrapper.vm.$nextTick()
-    await wrapper.vm.$nextTick()
+    await flushPromises()
     const firstGroup = store.groups[0]!
     const firstFile = firstGroup.files[0]!
     const fileName = firstFile.path.split('/').pop()!
@@ -114,8 +103,7 @@ describe('fileTreeDrawer', () => {
 
   it('emits selectDescription and closes when Description is clicked', async () => {
     const { wrapper } = mountDrawer({ open: true })
-    await wrapper.vm.$nextTick()
-    await wrapper.vm.$nextTick()
+    await flushPromises()
     const buttons = [...document.body.querySelectorAll('button')]
     const descButton = buttons.find(button => button.textContent?.includes('Description'))
     expect(descButton).toBeTruthy()

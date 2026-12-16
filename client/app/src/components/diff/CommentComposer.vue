@@ -1,6 +1,4 @@
 <script setup lang="ts">
-import ActionButton from '@antfu/design/components/Action/ActionButton.vue'
-import FormTextarea from '@antfu/design/components/Form/FormTextarea.vue'
 import { ref } from 'vue'
 
 const props = defineProps<{
@@ -26,39 +24,37 @@ function submit(mode: 'single' | 'review') {
 
 <template>
   <div class="flex flex-col gap-2 p-2">
-    <FormTextarea
+    <UTextarea
       v-model="body"
       :rows="3"
       :placeholder="$t('review.leaveComment')"
       :disabled="busy"
-      :invalid="!!error"
+      :color="!!error ? 'error' : undefined" :highlight="!!error"
       @keydown.enter.meta="submit('review')"
-      @keydown.enter.ctrl="submit('review')"
-    />
+      @keydown.enter.ctrl="submit('review')" class="w-full" />
     <p v-if="error" class="text-xs text-red-600 dark:text-red-400">
       {{ error }}
     </p>
     <div class="flex flex-wrap justify-end gap-2">
-      <ActionButton size="sm" variant="text" :disabled="busy" @click="emit('cancel')">
+      <UButton size="sm" color="neutral" variant="ghost" :disabled="busy" @click="emit('cancel')">
         {{ $t('common.cancel') }}
-      </ActionButton>
-      <ActionButton
+      </UButton>
+      <UButton color="neutral" variant="outline"
         v-if="!props.hasPendingReview"
         size="sm"
         :disabled="busy || !body.trim()"
         @click="submit('single')"
       >
         {{ $t('review.addSingle') }}
-      </ActionButton>
-      <ActionButton
+      </UButton>
+      <UButton
         size="sm"
-        variant="primary"
         :loading="busy"
         :disabled="!body.trim()"
         @click="submit('review')"
       >
         {{ $t(hasPendingReview ? 'review.addToReview' : 'review.startReview') }}
-      </ActionButton>
+      </UButton>
     </div>
   </div>
 </template>

@@ -1,7 +1,5 @@
 <script setup lang="ts">
 import type { ProductionPreview, Run } from './api'
-import ActionButton from '@antfu/design/components/Action/ActionButton.vue'
-import FeedbackEmptyState from '@antfu/design/components/Feedback/FeedbackEmptyState.vue'
 import { computed, reactive, ref } from 'vue'
 import { useDocumentTitle } from '../composables/useDocumentTitle'
 import { formatTimeAgo } from '../i18n/time-ago'
@@ -52,43 +50,40 @@ async function resume(preview: ProductionPreview) {
 
 <template>
   <AppNav />
-  <main class="mxa max-w-5xl w-full flex flex-col gap-6 px-4 py-5">
-    <p v-if="runsError" class="text-sm color-error-500" role="alert">
+  <main class="mx-auto max-w-5xl w-full flex flex-col gap-6 px-4 py-5">
+    <p v-if="runsError" class="text-sm text-error" role="alert">
       {{ runsError }}
     </p>
-    <FeedbackEmptyState v-if="!runs.length && !runsError" icon="i-ph:path-duotone" title="Nothing shipped yet" class="py-12">
-      <template #hint>
-        Merge a request and its progress shows up here.
-      </template>
-    </FeedbackEmptyState>
+    <UEmpty v-if="!runs.length && !runsError" variant="naked" icon="i-ph-path-duotone" title="Nothing shipped yet" class="py-12" description="Merge a request and its progress shows up here.">
+    </UEmpty>
     <section v-for="section in sections" :key="section.label">
       <h2 class="mb-2 text-sm font-semibold">
         {{ section.label }}
       </h2>
-      <ul class="border border-base rounded-lg">
-        <li v-for="run in section.runs" :key="run.id" class="flex flex-wrap items-center gap-x-6 gap-y-3 border-b border-base px-4 py-3 text-sm last:border-b-0">
+      <ul class="border border-default rounded-lg">
+        <li v-for="run in section.runs" :key="run.id" class="flex flex-wrap items-center gap-x-6 gap-y-3 border-b border-default px-4 py-3 text-sm last:border-b-0">
           <div class="min-w-60 flex-1">
             <RouterLink :to="routeForRequest(run.provider, run.repo, run.number)" class="font-medium hover:underline">
               {{ run.title }}
             </RouterLink>
-            <p class="text-xs color-muted">
+            <p class="text-xs text-muted">
               {{ run.repo }} {{ requestMark(run.provider, run.number) }} · {{ run.startedByName }} · {{ formatTimeAgo(new Date(run.created_at), 'en') }}
             </p>
-            <p class="mt-1" :class="run.state === 'failed' && 'color-error-500'">
+            <p class="mt-1" :class="run.state === 'failed' && 'text-error'">
               {{ errors[run.id] ?? run.events.at(-1)?.message }}
             </p>
           </div>
           <RunLine :run="run" />
           <div v-if="canManage(run)" class="flex gap-2 empty:hidden">
-            <ActionButton v-if="isActive(run)" size="sm" :disabled="busy === run.id || !!run.stop_requested" @click="act(run, 'stop')">
+            <UButton color="neutral" variant="outline" v-if="isActive(run)" size="sm" :disabled="busy === run.id || !!run.stop_requested" @click="act(run, 'stop')">
               {{ run.stop_requested ? 'Stopping…' : 'Stop' }}
-            </ActionButton>
-            <ActionButton v-if="canResume(run)" size="sm" @click="resuming = run; resumeOpen = true">
+            </UButton>
+            <UButton color="neutral" variant="outline" v-if="canResume(run)" size="sm" @click="resuming = run; resumeOpen = true">
               Continue to production…
-            </ActionButton>
-            <ActionButton v-else-if="canRecheck(run)" size="sm" :disabled="busy === run.id" @click="act(run, 'recheck')">
+            </UButton>
+            <UButton color="neutral" variant="outline" v-else-if="canRecheck(run)" size="sm" :disabled="busy === run.id" @click="act(run, 'recheck')">
               Check again
-            </ActionButton>
+            </UButton>
           </div>
         </li>
       </ul>

@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import type { ResolvedGroupWithChildren } from './group-utils'
-import ActionIconButton from '@antfu/design/components/Action/ActionIconButton.vue'
-import DisplayDonut from '@antfu/design/components/Display/DisplayDonut.vue'
 import { computed } from 'vue'
 import { CATEGORY_COLOR_CLASS } from './category-icons'
 import CriticalMark from './CriticalMark.vue'
 import DiffStats from './DiffStats.vue'
 import { countGroupFiles, countGroupStats, groupIsCritical, groupProgress } from './group-utils'
 import GroupCategoryIcon from './GroupCategoryIcon.vue'
+import IconButton from '../IconButton.vue'
+import ProgressRing from '../ProgressRing.vue'
 
 const props = defineProps<{
   group: ResolvedGroupWithChildren
@@ -30,18 +30,18 @@ const isCritical = computed(() => groupIsCritical(props.group))
 
 <template>
   <div
-    class="flex items-center border border-b-2 border-base rounded-t transition-all"
+    class="flex items-center border border-b-2 border-default rounded-t transition-all"
     :class="[
       CATEGORY_COLOR_CLASS[group.category],
-      active ? 'border-b-current shadow translate-y--1px' : '',
+      active ? 'border-b-current shadow -translate-y-px' : '',
     ]"
   >
     <button
       type="button"
       :class="[
-        active ? 'op-100' : 'op-fade hover:op-100',
+        active ? 'opacity-100' : 'opacity-65 hover:opacity-100',
       ]"
-      class="group flex items-center gap-2 px-2 py-0.5 text-left text-sm color-base hover:bg-active"
+      class="group flex items-center gap-2 px-2 py-0.5 text-left text-sm text-default hover:bg-elevated"
       @click="$emit('select', group.key)"
     >
       <div class="flex flex-col items-start">
@@ -56,18 +56,18 @@ const isCritical = computed(() => groupIsCritical(props.group))
         </div>
         <div class="flex items-center text-xs">
           <DiffStats :additions="stats.added" :deletions="stats.deleted" />
-          <span class="op-mute">・{{ $t('common.files', { n: fileCount }, fileCount) }}</span>
-          <span v-if="subgroupCount" class="op-mute">・{{ $t('common.subgroups', { n: subgroupCount }, subgroupCount) }}</span>
+          <span class="opacity-50">・{{ $t('common.files', { n: fileCount }, fileCount) }}</span>
+          <span v-if="subgroupCount" class="opacity-50">・{{ $t('common.subgroups', { n: subgroupCount }, subgroupCount) }}</span>
         </div>
       </div>
-      <DisplayDonut v-if="progress !== 0" :value="progress" :size="18" :thickness="2" class="color-base" />
-      <ActionIconButton
+      <ProgressRing v-if="progress !== 0" :value="progress" :size="18" :thickness="2" class="text-default" />
+      <IconButton
         v-if="subgroupCount"
         type="button"
-        :icon="expanded ? 'i-ph:caret-up' : 'i-ph:caret-down'"
+        :icon="expanded ? 'i-ph-caret-up' : 'i-ph-caret-down'"
         :aria-expanded="expanded"
-        class="mr--1 text-xs"
-        :aria-label="$t(expanded ? 'group.hideSubgroups' : 'group.showSubgroups')"
+        class="-mr-1 text-xs"
+        :label="$t(expanded ? 'group.hideSubgroups' : 'group.showSubgroups')"
         @click.stop="$emit('toggle')"
       />
     </button>

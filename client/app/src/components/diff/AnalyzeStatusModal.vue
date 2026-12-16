@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type { DiffsStore } from '../../stores/types'
-import ActionButton from '@antfu/design/components/Action/ActionButton.vue'
 import { useResizeObserver } from '@vueuse/core'
 import { computed, ref, useTemplateRef } from 'vue'
 import AppModal from '../AppModal.vue'
@@ -48,15 +47,14 @@ function rerun() {
   <AppModal
     :title="$t('analyze.statusTitle')"
     :open="open"
-    :document="document"
     @update:open="emit('update:open', $event)"
   >
     <div class="max-h-[60vh] min-h-40 flex flex-col gap-3">
       <div ref="listEl" class="min-w-0 flex-auto overflow-y-auto overscroll-contain" @scroll="onScroll">
         <div ref="contentEl" class="flex flex-col gap-3">
           <ChatMessage v-for="(message, index) in messages" :key="index" :message="message" />
-          <div v-if="llm.isAnalyzing" class="flex items-center gap-1.5 text-xs op-mute" role="status">
-            <span class="i-ph:spinner-duotone animate-spin" aria-hidden="true" />
+          <div v-if="llm.isAnalyzing" class="flex items-center gap-1.5 text-xs opacity-50" role="status">
+            <UIcon name="i-ph-spinner-duotone" class="animate-spin" />
             {{ llm.progress?.message ?? $t('analyze.starting') }}
           </div>
         </div>
@@ -68,12 +66,12 @@ function rerun() {
     </div>
 
     <template #footer>
-      <ActionButton v-if="llm.isAnalyzing" size="sm" icon="i-ph:stop-duotone" @click="llm.abort()">
+      <UButton color="neutral" variant="outline" v-if="llm.isAnalyzing" size="sm" icon="i-ph-stop-duotone" @click="llm.abort()">
         {{ $t('common.abort') }}
-      </ActionButton>
-      <ActionButton v-else size="sm" variant="primary" icon="i-ph:arrow-clockwise-duotone" @click="rerun">
+      </UButton>
+      <UButton v-else size="sm" icon="i-ph-arrow-clockwise-duotone" @click="rerun">
         {{ $t('common.rerun') }}
-      </ActionButton>
+      </UButton>
     </template>
   </AppModal>
 </template>

@@ -1,8 +1,6 @@
 <script setup lang="ts">
+import LoadingState from '../components/LoadingState.vue'
 import type { RequestRef } from '../source-routes'
-import ActionButton from '@antfu/design/components/Action/ActionButton.vue'
-import FeedbackEmptyState from '@antfu/design/components/Feedback/FeedbackEmptyState.vue'
-import FeedbackLoading from '@antfu/design/components/Feedback/FeedbackLoading.vue'
 import { useAppContext } from '../app-context'
 import DiffsPage from '../components/diff/DiffsPage.vue'
 import { useDocumentTitle } from '../composables/useDocumentTitle'
@@ -23,22 +21,19 @@ void store.load()
   <main>
     <DiffsPage :store="store">
       <template #loading>
-        <FeedbackLoading text="Loading the changes…" />
+        <LoadingState text="Loading the changes…" />
       </template>
       <template #error="{ error, retry }">
-        <FeedbackEmptyState icon="i-ph:warning-duotone" title="Couldn't load this request">
-          <template #hint>
-            {{ error.message }}
-          </template>
+        <UEmpty variant="naked" icon="i-ph-warning-duotone" title="Couldn't load this request" :description="error.message">
           <template #actions>
-            <ActionButton variant="primary" @click="retry">
+            <UButton @click="retry">
               Try again
-            </ActionButton>
-            <RouterLink to="/" class="btn-action">
+            </UButton>
+            <UButton to="/" color="neutral" variant="outline">
               Back to inbox
-            </RouterLink>
+            </UButton>
           </template>
-        </FeedbackEmptyState>
+        </UEmpty>
       </template>
     </DiffsPage>
     <ShipBar v-if="store.diff" :store="store" :request="ref" />

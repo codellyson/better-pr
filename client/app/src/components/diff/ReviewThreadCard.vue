@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import type { CommentThread } from '@pulls.review/core/types'
 import type { DiffsStoreReviews } from '../../stores/types'
-import ActionButton from '@antfu/design/components/Action/ActionButton.vue'
-import FormTextarea from '@antfu/design/components/Form/FormTextarea.vue'
 import { computed, ref } from 'vue'
 import ReviewCommentCard from './ReviewCommentCard.vue'
 
@@ -48,8 +46,8 @@ async function sendReply() {
 </script>
 
 <template>
-  <div class="my-1 max-w-200 overflow-hidden border border-base rounded-lg bg-base text-left font-sans">
-    <div class="divide-y divide-#9992">
+  <div class="my-1 max-w-200 overflow-hidden border border-default rounded-lg bg-default text-left font-sans">
+    <div class="divide-y divide-default">
       <ReviewCommentCard
         v-for="comment in thread.comments"
         :key="comment.id"
@@ -63,38 +61,37 @@ async function sendReply() {
     <p v-if="error" class="px-3 pb-1 text-xs text-red-600 dark:text-red-400">
       {{ error }}
     </p>
-    <footer v-if="canWrite" class="flex flex-col gap-2 border-t border-base bg-raised px-2 py-1.5">
+    <footer v-if="canWrite" class="flex flex-col gap-2 border-t border-default bg-elevated/50 px-2 py-1.5">
       <template v-if="replying">
-        <FormTextarea
+        <UTextarea
           v-model="replyBody"
           :rows="2"
           :placeholder="$t('review.replyPlaceholder')"
           :disabled="busy"
           @keydown.enter.meta="sendReply"
-          @keydown.enter.ctrl="sendReply"
-        />
+          @keydown.enter.ctrl="sendReply" class="w-full" />
         <div class="flex justify-end gap-2">
-          <ActionButton size="sm" variant="text" :disabled="busy" @click="replying = false">
+          <UButton size="sm" color="neutral" variant="ghost" :disabled="busy" @click="replying = false">
             {{ $t('common.cancel') }}
-          </ActionButton>
-          <ActionButton size="sm" variant="primary" :loading="busy" :disabled="!replyBody.trim()" @click="sendReply">
+          </UButton>
+          <UButton size="sm" :loading="busy" :disabled="!replyBody.trim()" @click="sendReply">
             {{ $t('common.reply') }}
-          </ActionButton>
+          </UButton>
         </div>
       </template>
       <div v-else class="flex items-center gap-2">
         <button
           v-if="!thread.pending"
           type="button"
-          class="flex-1 border border-base rounded bg-base px-2 py-1 text-left text-sm color-base op-fade hover:op-100"
+          class="flex-1 border border-default rounded bg-default px-2 py-1 text-left text-sm text-default opacity-65 hover:opacity-100"
           @click="replying = true"
         >
           {{ $t('review.replyPlaceholder') }}
         </button>
         <div v-else class="flex-1" />
-        <ActionButton v-if="canResolve" size="sm" :disabled="busy" icon="i-ph:check-circle-duotone" @click="run(() => reviews.resolveThread(thread.threadId!))">
+        <UButton color="neutral" variant="outline" v-if="canResolve" size="sm" :disabled="busy" icon="i-ph-check-circle-duotone" @click="run(() => reviews.resolveThread(thread.threadId!))">
           {{ $t('review.resolve') }}
-        </ActionButton>
+        </UButton>
       </div>
     </footer>
   </div>

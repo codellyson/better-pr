@@ -40,12 +40,12 @@ function onSelectSubgroup(key: string) {
       <button
         v-if="hasDescription"
         type="button"
-        class="flex items-center self-stretch gap-1.5 border border-b-2 border-base rounded-t px-2 py-0.5 text-sm transition-all hover:bg-active"
-        :class="descriptionVisible ? 'border-b-current shadow translate-y--1px' : 'op-fade hover:op-100'"
+        class="flex items-center self-stretch gap-1.5 border border-b-2 border-default rounded-t px-2 py-0.5 text-sm transition-all hover:bg-elevated"
+        :class="descriptionVisible ? 'border-b-current shadow -translate-y-px' : 'opacity-65 hover:opacity-100'"
         :aria-current="descriptionVisible ? 'location' : undefined"
         @click="emit('selectDescription')"
       >
-        <span class="i-ph:text-align-left" aria-hidden="true" />
+        <UIcon name="i-ph-text-align-left" />
         {{ $t('pr.description') }}
       </button>
       <DiffGroupNavItem
@@ -62,11 +62,11 @@ function onSelectSubgroup(key: string) {
     </div>
     <template v-if="subgroups.length">
       <div class="flex items-center gap-1">
-        <div class="i-ph-folder-notch-open-duotone op-fade" />
+        <UIcon name="i-ph-folder-notch-open-duotone" class="opacity-65" />
         <div class="text-sm">
-          <span class="op-fade">{{ $t('group.subgroupsOf') }} </span> <span>{{ props.groups.find(g => g.key === expandedKey)?.label }}</span>
+          <span class="opacity-65">{{ $t('group.subgroupsOf') }} </span> <span>{{ props.groups.find(g => g.key === expandedKey)?.label }}</span>
         </div>
-        <div class="flex-auto border-t border-base" />
+        <div class="flex-auto border-t border-default" />
       </div>
       <div class="flex flex-wrap items-center gap-1.5">
         <DiffGroupNavItem

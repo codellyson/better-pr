@@ -3,8 +3,6 @@ import type { FileChange } from '@pulls.review/core/types'
 import type { FileListLayout } from '../../state/file-list'
 import type { DiffsStore } from '../../stores/types'
 import type { ResolvedNote } from './group-utils'
-import DisplayFileIcon from '@antfu/design/components/Display/DisplayFileIcon.vue'
-import DisplayFilePath from '@antfu/design/components/Display/DisplayFilePath.vue'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import { computed, useTemplateRef } from 'vue'
 import CriticalMark from './CriticalMark.vue'
@@ -16,6 +14,8 @@ import { reviewStatus } from './review-status'
 import ReviewCheckbox from './ReviewCheckbox.vue'
 import { isTestFile } from './test-files'
 import TestMark from './TestMark.vue'
+import FileIcon from '../FileIcon.vue'
+import FilePath from '../FilePath.vue'
 
 const props = defineProps<{
   store: DiffsStore
@@ -46,8 +46,8 @@ function rowClass(file: FileChange | undefined): string {
   if (!file)
     return ''
   if (props.filesVisible.includes(file.sha))
-    return 'bg-active'
-  return isTestFile(file.path) ? 'bg-green:8' : ''
+    return 'bg-elevated'
+  return isTestFile(file.path) ? 'bg-green-400/8' : ''
 }
 
 const scrollElRef = useTemplateRef<HTMLDivElement>('scrollEl')
@@ -84,8 +84,8 @@ const virtualizer = useVirtualizer(computed(() => ({
             :aria-label="$t('file.markFolderReviewed', { name: row.row.name })"
             @update="store.setReviewed(row.row.files!.map(file => file.sha), $event)"
           />
-          <DisplayFileIcon directory :path="row.row.name" class="op-fade" />
-          <span class="truncate op-fade">{{ row.row.name }}</span>
+          <FileIcon directory :path="row.row.name" class="opacity-65" />
+          <span class="truncate opacity-65">{{ row.row.name }}</span>
         </template>
         <template v-else-if="row.row.file">
           <ReviewCheckbox
@@ -99,7 +99,7 @@ const virtualizer = useVirtualizer(computed(() => ({
             :title="reviewStatus(store, row.row.file) === 'changed' ? $t('file.changedSinceReviewed') : undefined"
             @click="emit('navigate', row.row.file.sha)"
           >
-            <DisplayFilePath :path="row.row.name" :dim="layout === 'list'" class="min-w-0 flex-1" />
+            <FilePath :path="row.row.name" :dim="layout === 'list'" class="min-w-0 flex-1" />
             <TestMark v-if="isTestFile(row.row.file.path)" class="text-sm" />
             <CriticalMark v-if="fileIsCritical(notes?.get(row.row.file.sha))" class="text-sm" />
             <DiffStats :additions="row.row.file.additions" :deletions="row.row.file.deletions" />
@@ -108,8 +108,8 @@ const virtualizer = useVirtualizer(computed(() => ({
         </template>
         <template v-else-if="row.row.type === 'missing'">
           <span class="w-4 shrink-0" aria-hidden="true" />
-          <span class="min-w-0 flex flex-1 items-center gap-1.5 op-50" :title="$t('file.noLongerInDiff')">
-            <DisplayFilePath :path="row.row.name" :dim="layout === 'list'" class="min-w-0 flex-1 line-through" />
+          <span class="min-w-0 flex flex-1 items-center gap-1.5 opacity-50" :title="$t('file.noLongerInDiff')">
+            <FilePath :path="row.row.name" :dim="layout === 'list'" class="min-w-0 flex-1 line-through" />
             <span class="shrink-0 text-xs">{{ $t('file.removed') }}</span>
           </span>
         </template>

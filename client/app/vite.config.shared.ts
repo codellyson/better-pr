@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url'
+import ui from '@nuxt/ui/vite'
 
 /** `@pulls.review/core/*` resolves to its source entries so the app needs no core build step. */
 export const coreAlias = [
@@ -27,4 +28,29 @@ export function features(flags: { llm: boolean, embed: boolean, local?: boolean 
     'import.meta.env.PR_EMBED': JSON.stringify(flags.embed),
     'import.meta.env.PR_LOCAL': JSON.stringify(flags.local ?? false),
   }
+}
+
+/** Nuxt UI with Weaver's green and Phosphor icons. Icons are bundled: the CSP blocks icon servers. */
+export function nuxtUI() {
+  return ui({
+    // `state/dark.ts` already owns the `dark` class.
+    colorMode: false,
+    ui: {
+      colors: { primary: 'leaf', neutral: 'neutral' },
+      icons: {
+        check: 'i-ph-check-bold',
+        chevronDown: 'i-ph-caret-down',
+        chevronUp: 'i-ph-caret-up',
+        chevronLeft: 'i-ph-caret-left',
+        chevronRight: 'i-ph-caret-right',
+        close: 'i-ph-x',
+        external: 'i-ph-arrow-up-right',
+        loading: 'i-ph-spinner-duotone',
+        minus: 'i-ph-minus-bold',
+        search: 'i-ph-magnifying-glass',
+      },
+    },
+    icon: { clientBundle: { scan: { globInclude: ['src/**/*.{vue,ts}'], globExclude: ['**/*.test.ts'] } } },
+    theme: { colors: ['primary', 'neutral', 'success', 'info', 'warning', 'error'] },
+  })
 }

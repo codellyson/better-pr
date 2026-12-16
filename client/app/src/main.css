@@ -1,8 +1,36 @@
-html,
-body {
-  min-height: 100vh;
-  margin: 0;
-  padding: 0;
+@import "tailwindcss";
+@import "@nuxt/ui";
+
+@theme static {
+  --color-leaf-50: #f4f9f1;
+  --color-leaf-100: #e6f2e0;
+  --color-leaf-200: #cde4c2;
+  --color-leaf-300: #a8cf96;
+  --color-leaf-400: #7eb267;
+  --color-leaf-500: #5b9544;
+  --color-leaf-600: #49833e;
+  --color-leaf-700: #3b6832;
+  --color-leaf-800: #31532b;
+  --color-leaf-900: #2a4526;
+  --color-leaf-950: #132611;
+}
+
+/* Layers inside the page. Nuxt UI's overlays sit above all of them: #app is isolated. */
+@utility z-file-diff-header { z-index: 10; }
+@utility z-nav { z-index: 30; }
+@utility z-dropdown { z-index: 40; }
+
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar { display: none; }
+}
+
+:root { --ui-primary: var(--ui-color-primary-600); }
+
+.dark {
+  color-scheme: dark;
+  --ui-bg: #111;
+  --ui-primary: var(--ui-color-primary-400);
 }
 
 html {
@@ -11,28 +39,54 @@ html {
   scrollbar-gutter: stable;
 }
 
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(136 136 136 / 35%) transparent;
+}
+
 .diffs-page {
-  /* Default sticky offset used until DiffsPage measures the real DiffsHeader height
-     and overrides this via an inline style. `:root` can't be used: it never matches
-     inside the embed's shadow tree, whereas this class is on DiffsPage's own root. */
+  /* Default sticky offset used until DiffsPage measures the real header height. */
   --diffs-header-height: 10rem;
 }
 
-html.dark,
-.dark {
-  color-scheme: dark;
-  background: #121212;
+/* Rendered Markdown, whose elements the templates can't put classes on. */
+.review-comment-markdown {
+  p + p { margin-top: 1em; }
+  sub img { display: inline-block; vertical-align: baseline; }
 }
 
-/* Review-comment Markdown presentation. Kept here rather than in a scoped SFC
-   block so it also reaches the embed's shadow tree: plain (non-Uno) scoped CSS
-   is injected into the top document's <head> and neither crosses into the shadow
-   root nor gets picked up by the embed's Uno extraction. */
-.review-comment-markdown p + p {
-  margin-top: 1em;
+.chat-markdown,
+.description-markdown {
+  @apply text-sm leading-relaxed break-words;
+
+  :is(p, ul, ol, pre, blockquote, table, hr, h1, h2, h3, h4, .markdown-mermaid) + :is(p, ul, ol, pre, blockquote, table, hr, h1, h2, h3, h4, .markdown-mermaid) { @apply mt-2.5; }
+  :is(h1, h2, h3, h4) { @apply font-semibold; }
+  :is(h1, h2) { @apply text-base; }
+  * + :is(h1, h2, h3, h4) { @apply mt-4; }
+  :is(ul, ol) { @apply pl-5; }
+  ul { @apply list-disc; }
+  ol { @apply list-decimal; }
+  li + li { @apply mt-1; }
+  :not(pre) > code { @apply rounded bg-muted px-1 py-0.5 text-[0.85em]; }
+  pre { @apply max-w-full overflow-x-auto rounded-md border border-default bg-muted p-3 text-xs leading-relaxed; }
+  pre code { @apply whitespace-pre; }
+  blockquote { @apply border-l-2 border-default pl-3 opacity-65; }
+  table { @apply block max-w-full border-collapse overflow-x-auto text-xs; }
+  :is(th, td) { @apply border border-default px-2 py-1 text-left; }
+  a { @apply underline underline-offset-2 hover:opacity-80; }
+  hr { @apply border-default; }
 }
 
-.review-comment-markdown sub img {
-  display: inline-block;
-  vertical-align: baseline;
+.markdown-mermaid {
+  --mermaid-background: #fff;
+  --mermaid-foreground: #262626;
+
+  @apply flex justify-center overflow-x-auto;
+
+  svg { @apply h-auto max-w-full; }
+}
+
+.dark .markdown-mermaid {
+  --mermaid-background: #121212;
+  --mermaid-foreground: #e5e5e5;
 }

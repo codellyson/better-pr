@@ -2,7 +2,6 @@
 import type { RequestRef } from '../source-routes'
 import type { DiffsStore } from '../stores/types'
 import type { ProductionPreview, RequestStatus, Run } from './api'
-import ActionButton from '@antfu/design/components/Action/ActionButton.vue'
 import { useElementSize } from '@vueuse/core'
 import { computed, onScopeDispose, ref, useTemplateRef, watch, watchEffect } from 'vue'
 import { api, messageOf, requestQuery } from './api'
@@ -78,20 +77,20 @@ const { height } = useElementSize(bar, undefined, { box: 'border-box' })
 watchEffect(() => document.documentElement.style.setProperty('--ship-bar-height', `${height.value}px`))
 onScopeDispose(() => document.documentElement.style.removeProperty('--ship-bar-height'))
 
-const TONE = { good: 'bg-success-500', busy: 'bg-warning-500', bad: 'bg-error-500', muted: 'bg-gray-400' }
+const TONE = { good: 'bg-success', busy: 'bg-warning', bad: 'bg-error', muted: 'bg-gray-400' }
 </script>
 
 <template>
-  <section ref="bar" aria-label="Ship" class="fixed inset-x-0 bottom-0 z-nav border-t border-base bg-base px-4 py-3 text-sm">
-    <div class="mxa max-w-500 flex flex-wrap items-center gap-x-6 gap-y-3">
+  <section ref="bar" aria-label="Ship" class="fixed inset-x-0 bottom-0 z-nav border-t border-default bg-default px-4 py-3 text-sm">
+    <div class="mx-auto max-w-500 flex flex-wrap items-center gap-x-6 gap-y-3">
       <template v-if="run && moving">
         <RunLine :run="run" class="sm:-ml-5" />
         <p class="min-w-40 flex-1" role="status">
           {{ run.events.at(-1)?.message }}
         </p>
-        <ActionButton :disabled="busy || !!run.stop_requested" @click="stop()">
+        <UButton color="neutral" variant="outline" :disabled="busy || !!run.stop_requested" @click="stop()">
           {{ run.stop_requested ? 'Stopping…' : 'Stop' }}
-        </ActionButton>
+        </UButton>
       </template>
 
       <template v-else>
@@ -102,30 +101,30 @@ const TONE = { good: 'bg-success-500', busy: 'bg-warning-500', bad: 'bg-error-50
           <p v-else-if="verdict" class="flex items-center gap-2">
             <span class="h-2 w-2 shrink-0 rounded-full" :class="TONE[verdict.tone]" aria-hidden="true" />{{ verdict.text }}
           </p>
-          <p v-else-if="!error" class="color-muted">
+          <p v-else-if="!error" class="text-muted">
             Checking if this can merge…
           </p>
-          <p v-if="run?.error && run.state !== 'done'" class="mt-1 color-muted">
+          <p v-if="run?.error && run.state !== 'done'" class="mt-1 text-muted">
             {{ run.destination === 'prod' && status?.merged ? 'Not in production' : 'Last run stopped' }}: {{ run.error }}
-            <RouterLink v-if="status?.merged" to="/activity" class="color-base underline underline-offset-2">
+            <RouterLink v-if="status?.merged" to="/activity" class="text-default underline underline-offset-2">
               Open activity
             </RouterLink>
           </p>
-          <p v-if="error" class="mt-1 color-error-500" role="alert">
+          <p v-if="error" class="mt-1 text-error" role="alert">
             {{ error }}
           </p>
         </div>
-        <ActionButton v-if="outdated" variant="primary" :loading="store.isLoading" @click="store.refresh()">
+        <UButton v-if="outdated" :loading="store.isLoading" @click="store.refresh()">
           Show new commits
-        </ActionButton>
+        </UButton>
         <template v-else-if="verdict?.canShip">
-          <span v-if="left" class="color-muted tabular-nums">{{ left }} {{ left === 1 ? 'file' : 'files' }} not reviewed</span>
-          <ActionButton :disabled="busy" @click="productionOpen = true">
+          <span v-if="left" class="text-muted tabular-nums">{{ left }} {{ left === 1 ? 'file' : 'files' }} not reviewed</span>
+          <UButton color="neutral" variant="outline" :disabled="busy" @click="productionOpen = true">
             Dev, then production…
-          </ActionButton>
-          <ActionButton variant="primary" :loading="busy" :disabled="busy" @click="act(() => ship('dev'))">
+          </UButton>
+          <UButton :loading="busy" :disabled="busy" @click="act(() => ship('dev'))">
             Merge to dev
-          </ActionButton>
+          </UButton>
         </template>
       </template>
     </div>

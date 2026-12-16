@@ -2,8 +2,6 @@
 import type { ComponentPublicInstance } from 'vue'
 import type { DiffsStore } from '../../stores/types'
 import type { ResolvedGroupWithChildren } from './group-utils'
-import ActionIconButton from '@antfu/design/components/Action/ActionIconButton.vue'
-import DisplayDonut from '@antfu/design/components/Display/DisplayDonut.vue'
 import { Markdown } from '@comark/vue'
 import { computed, inject, nextTick, reactive, ref } from 'vue'
 import { scrollToElement, scrollToFile } from '../../composables/scrollToFile'
@@ -21,6 +19,8 @@ import FileDiff from './FileDiff.vue'
 import FileTree from './FileTree.vue'
 import { countGroupFiles, countGroupStats, groupIsCritical } from './group-utils'
 import GroupCategoryIcon from './GroupCategoryIcon.vue'
+import IconButton from '../IconButton.vue'
+import ProgressRing from '../ProgressRing.vue'
 
 const props = defineProps<{
   document?: Document | ShadowRoot
@@ -124,7 +124,7 @@ function navigateToFile(sha: string) {
 
 <template>
   <section :id="`group-${group.key}`" class="scroll-mt-[var(--diffs-header-height)]">
-    <header v-if="isChapter" class="flex flex-col gap-2 border-b border-base p-3">
+    <header v-if="isChapter" class="flex flex-col gap-2 border-b border-default p-3">
       <div class="w-full flex items-center">
         <button
           type="button"
@@ -132,24 +132,24 @@ function navigateToFile(sha: string) {
           :aria-expanded="!collapsed"
           @click="emit('toggle')"
         >
-          <ActionIconButton
+          <IconButton
             compact
-            class="ml--5 py2 op-mute hover:op-100"
-            :icon="collapsed ? 'i-ph:caret-right' : 'i-ph:caret-down'"
+            class="-ml-5 py-2 opacity-50 hover:opacity-100"
+            :icon="collapsed ? 'i-ph-caret-right' : 'i-ph-caret-down'"
             :label="$t('group.toggle')"
             as="span"
           />
           <div class="min-w-0 flex flex-1 flex-col gap-1.5">
-            <div class="flex items-center gap-2 leading-1em">
+            <div class="flex items-center gap-2 leading-[1em]">
               <GroupCategoryIcon :category="group.category" class="text-xl" />
-              <span class="truncate text-2xl font-medium leading-1em" :title="group.label">{{ group.label }}</span>
+              <span class="truncate text-2xl font-medium leading-[1em]" :title="group.label">{{ group.label }}</span>
               <CriticalMark v-if="isCritical" class="text-xl" />
             </div>
-            <div class="flex items-center gap-2 leading-1em">
+            <div class="flex items-center gap-2 leading-[1em]">
               <DiffStats :additions="totalAdded" :deletions="totalDeleted" />
-              <span class="text-xs op-fade">{{ $t('common.files', { n: totalFiles }, totalFiles) }}</span>
-              <span class="text-xs op-fade">{{ $t('common.subgroups', { n: group.children.length }, group.children.length) }}</span>
-              <DisplayDonut :value="progress" :size="12" :thickness="2.5" />
+              <span class="text-xs opacity-65">{{ $t('common.files', { n: totalFiles }, totalFiles) }}</span>
+              <span class="text-xs opacity-65">{{ $t('common.subgroups', { n: group.children.length }, group.children.length) }}</span>
+              <ProgressRing :value="progress" :size="12" :thickness="2.5" />
             </div>
           </div>
         </button>
@@ -159,7 +159,7 @@ function navigateToFile(sha: string) {
       </div>
       <template v-if="!collapsed">
         <Suspense v-if="group.summary">
-          <Markdown :value="group.summary" class="max-w-200 px-2 text-sm op-fade" />
+          <Markdown :value="group.summary" class="max-w-200 px-2 text-sm opacity-65" />
         </Suspense>
         <!-- The sidebar already lists this subtree, so the inline sub-nav would only repeat it. -->
         <DiffGroupNav
@@ -186,11 +186,11 @@ function navigateToFile(sha: string) {
         class="top-[calc(var(--diffs-header-height)+10px)] min-w-0 shrink-0 flex-col gap-3 lg:sticky lg:max-h-[calc(100vh-var(--diffs-header-height)-20px)] lg:min-w-70 lg:self-start"
         :class="isChapter ? 'hidden lg:flex' : 'flex'"
       >
-        <header v-if="!isChapter" class="w-full flex flex-col bg-base">
+        <header v-if="!isChapter" class="w-full flex flex-col bg-default">
           <button
             v-if="parentLabel"
             type="button"
-            class="self-start truncate pb1 pl2 text-xs leading-1em op-fade hover:op-100"
+            class="self-start truncate pb-1 pl-2 text-xs leading-[1em] opacity-65 hover:opacity-100"
             @click="navigateToParent"
           >
             {{ parentLabel }} ›
@@ -202,15 +202,15 @@ function navigateToFile(sha: string) {
               :aria-expanded="!collapsed"
               @click="emit('toggle')"
             >
-              <ActionIconButton
+              <IconButton
                 compact
-                class="ml--5 py1.5 op-mute hover:op-100"
-                :icon="collapsed ? 'i-ph:caret-right' : 'i-ph:caret-down'"
+                class="-ml-5 py-1.5 opacity-50 hover:opacity-100"
+                :icon="collapsed ? 'i-ph-caret-right' : 'i-ph-caret-down'"
                 :label="$t('group.toggle')"
                 as="span"
               />
               <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-2 leading-1em">
+                <div class="flex items-center gap-2 leading-[1em]">
                   <GroupCategoryIcon :category="group.category" class="text-base" />
                   <span
                     ref="labelBox"
@@ -223,10 +223,10 @@ function navigateToFile(sha: string) {
                   <CriticalMark v-if="isCritical" class="text-base" />
                   <div class="flex shrink-0 items-center" :title="$t('group.filesReviewed', { reviewed: reviewedCount, total: totalFiles })" />
                 </div>
-                <div class="flex items-center gap-2 leading-1em">
+                <div class="flex items-center gap-2 leading-[1em]">
                   <DiffStats :additions="totalAdded" :deletions="totalDeleted" />
-                  <span class="text-xs op-fade">{{ $t('common.files', { n: totalFiles }, totalFiles) }}</span>
-                  <DisplayDonut :value="progress" :size="12" :thickness="2.5" />
+                  <span class="text-xs opacity-65">{{ $t('common.files', { n: totalFiles }, totalFiles) }}</span>
+                  <ProgressRing :value="progress" :size="12" :thickness="2.5" />
                 </div>
               </div>
             </button>
@@ -237,7 +237,7 @@ function navigateToFile(sha: string) {
         </header>
         <template v-if="!collapsed">
           <Suspense v-if="group.summary && !isChapter">
-            <Markdown :value="group.summary" class="border-b border-base pb-2 pl2 text-sm op-fade" />
+            <Markdown :value="group.summary" class="border-b border-default pb-2 pl-2 text-sm opacity-65" />
           </Suspense>
           <!-- Below `lg`, the unified FileTreeDrawer replaces the inline per-group file tree. -->
           <FileTree

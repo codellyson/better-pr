@@ -1,6 +1,4 @@
 <script setup lang="ts">
-import ActionButton from '@antfu/design/components/Action/ActionButton.vue'
-import DisplayNumberBadge from '@antfu/design/components/Display/DisplayNumberBadge.vue'
 
 defineProps<{
   pendingCommentCount: number
@@ -14,16 +12,16 @@ defineEmits<{
 
 <template>
   <div class="relative shrink-0">
-    <ActionButton
+    <UButton
       size="sm"
-      variant="action"
-      icon="i-ph:chat-centered-text-duotone"
+      color="neutral" variant="outline"
+      icon="i-ph-chat-centered-text-duotone"
       :aria-label="$t('review.addReview')"
       :title="$t('review.addReview')"
       @click="$emit('review')"
     >
       <span :class="compact ? 'hidden sm:inline' : undefined">{{ $t('review.addReview') }}</span>
-    </ActionButton>
-    <DisplayNumberBadge v-if="pendingCommentCount > 0" :value="pendingCommentCount" class="absolute right--2 top--2" />
+    </UButton>
+    <UBadge v-if="pendingCommentCount > 0" :label="pendingCommentCount" size="sm" class="absolute -right-2 -top-2" />
   </div>
 </template>

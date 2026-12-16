@@ -1,15 +1,9 @@
 <script setup lang="ts">
 import type { CommitNav } from '../../composables/useCommitView'
-import ActionButton from '@antfu/design/components/Action/ActionButton.vue'
-import ActionIconButton from '@antfu/design/components/Action/ActionIconButton.vue'
-import OverlayDropdown from '@antfu/design/components/Overlay/OverlayDropdown.vue'
-import OverlayDropdownRadioGroup from '@antfu/design/components/Overlay/OverlayDropdownRadioGroup.vue'
-import OverlayDropdownRadioItem from '@antfu/design/components/Overlay/OverlayDropdownRadioItem.vue'
-import OverlayDropdownSeparator from '@antfu/design/components/Overlay/OverlayDropdownSeparator.vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { formatTimeAgo } from '../../i18n/time-ago'
-import GithubAvatar from '../GithubAvatar.vue'
+import IconButton from '../IconButton.vue'
 
 const props = defineProps<{ nav: CommitNav }>()
 
@@ -35,46 +29,44 @@ function step(offset: number) {
 function subject(message: string) {
   return message.split('\n', 1)[0]
 }
+
+const items = computed(() => [
+  { value: ALL, label: t('commits.all'), date: undefined },
+  ...props.nav.commits.map(commit => ({ value: commit.sha, label: subject(commit.message), date: commit.date })),
+])
 </script>
 
 <template>
   <span class="flex items-center gap-1">
-    <ActionIconButton
+    <IconButton
       v-if="nav.selected"
-      icon="i-ph:caret-left"
+      icon="i-ph-caret-left"
       compact
-      :label="$t('commits.older')" :tooltip="$t('commits.older')"
+      :label="$t('commits.older')"
       :disabled="index <= 0"
       @click="step(-1)"
     />
-    <OverlayDropdown>
-      <template #trigger>
-        <ActionButton size="sm" icon="i-ph:git-commit-duotone">
-          {{ label }}
-        </ActionButton>
+    <USelectMenu
+      :model-value="nav.selected ?? ALL"
+      :items="items"
+      value-key="value"
+      icon="i-ph-git-commit-duotone"
+      size="sm"
+      :search-input="false"
+      :ui="{ content: 'w-120 max-w-[90vw]' }"
+      @update:model-value="nav.select($event || undefined)"
+    >
+      {{ label }}
+      <template #item-trailing="{ item }">
+        <code v-if="item.value" class="text-xs opacity-65">{{ item.value.slice(0, 7) }}</code>
+        <time v-if="item.date" :datetime="item.date" class="text-xs opacity-65">{{ formatTimeAgo(new Date(item.date), locale) }}</time>
       </template>
-      <OverlayDropdownRadioGroup :model-value="nav.selected ?? ALL" @update:model-value="nav.select($event || undefined)">
-        <OverlayDropdownRadioItem :value="ALL">
-          {{ $t('commits.all') }}
-        </OverlayDropdownRadioItem>
-        <OverlayDropdownSeparator />
-        <div class="max-h-80 overflow-auto">
-          <OverlayDropdownRadioItem v-for="commit in nav.commits" :key="commit.sha" :value="commit.sha">
-            <span class="max-w-120 min-w-0 flex items-center gap-2" :title="commit.message">
-              <GithubAvatar v-if="commit.author" :login="commit.author.name" :avatar-url="commit.author.avatarUrl" :size="16" />
-              <span class="min-w-0 flex-1 truncate">{{ subject(commit.message) }}</span>
-              <code class="shrink-0 text-xs font-mono op-fade">{{ commit.sha.slice(0, 7) }}</code>
-              <time v-if="commit.date" :datetime="commit.date" class="shrink-0 text-xs op-fade">{{ formatTimeAgo(new Date(commit.date), locale) }}</time>
-            </span>
-          </OverlayDropdownRadioItem>
-        </div>
-      </OverlayDropdownRadioGroup>
-    </OverlayDropdown>
-    <ActionIconButton
+    </USelectMenu>
+    <IconButton
       v-if="nav.selected"
-      icon="i-ph:caret-right"
+      icon="i-ph-caret-right"
       compact
-      :label="$t('commits.newer')" :tooltip="$t('commits.newer')"
+      :label="$t('commits.newer')"
       :disabled="index === -1 || index >= count - 1"
       @click="step(1)"
     />

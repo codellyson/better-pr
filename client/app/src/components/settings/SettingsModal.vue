@@ -21,12 +21,11 @@ defineEmits<{
     :title="$t('common.settings')"
     :open="open"
     body-class="flex flex-col gap-4"
-    :document="document"
     @update:open="$emit('update:open', $event)"
   >
     <LayoutSettingsSection />
     <SyntaxThemeSettingsSection />
-    <div class="border-t border-base" />
+    <div class="border-t border-default" />
     <AutoRefreshSettingsSection />
     <NavigationSettingsSection />
     <AutoFetchFullFileSettingsSection />

@@ -2,9 +2,6 @@
 import type { GroupSource } from '@pulls.review/core/types'
 import type { CommitNav } from '../../composables/useCommitView'
 import type { DiffsStore } from '../../stores/types'
-import ActionIconButton from '@antfu/design/components/Action/ActionIconButton.vue'
-import ActionToggleGroup from '@antfu/design/components/Action/ActionToggleGroup.vue'
-import DisplayDonut from '@antfu/design/components/Display/DisplayDonut.vue'
 import { ACTIONS_BOT_LOGIN } from '@pulls.review/core/github'
 import { computed, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -29,6 +26,8 @@ import FileListLayoutToggle from './FileListLayoutToggle.vue'
 import { countGroupFiles, groupProgress } from './group-utils'
 import GroupCategoryIcon from './GroupCategoryIcon.vue'
 import PrStatusIcon from './PrStatusIcon.vue'
+import IconButton from '../IconButton.vue'
+import ProgressRing from '../ProgressRing.vue'
 
 const props = defineProps<{
   document?: Document | ShadowRoot
@@ -101,30 +100,30 @@ watch(() => props.descriptionVisible ? 'description' : props.groupsVisable[0], (
 <template>
   <header
     ref="headerEl"
-    class="z-nav flex flex-col gap-2 bg-base px-3 py-2 lg:sticky lg:left-0 lg:right-0 lg:top-0 lg:border-b lg:px-4 lg:transition-all"
-    :class="isWide && (scrollY > 20 ? 'border-base shadow-sm' : 'border-transparent')"
+    class="z-nav flex flex-col gap-2 bg-default px-3 py-2 lg:sticky lg:left-0 lg:right-0 lg:top-0 lg:border-b lg:px-4 lg:transition-all"
+    :class="isWide && (scrollY > 20 ? 'border-default shadow-sm' : 'border-transparent')"
   >
-    <div class="mxa max-w-500 w-full flex flex-col gap-1.5">
+    <div class="mx-auto max-w-500 w-full flex flex-col gap-1.5">
       <div class="flex flex-col gap-1.5 sm:flex-row sm:items-start lg:items-center sm:justify-between sm:gap-2">
         <div class="min-w-0 flex flex-1 items-start gap-2">
-          <ActionIconButton
+          <IconButton
             v-if="commitNav?.selected"
-            icon="i-ph:arrow-left"
-            :label="$t('commits.back')" :tooltip="$t('commits.back')"
+            icon="i-ph-arrow-left"
+            :label="$t('commits.back')"
             class="mt-0.5 shrink-0 text-sm"
             @click="commitNav.select()"
           />
           <component :is="isEmbedded ? 'div' : RouterLink" v-else to="/" class="mt-1 flex shrink-0">
             <PrStatusIcon v-if="meta.pullRequest?.state" :state="meta.pullRequest.state" />
-            <div v-else class="i-ph-house-line-duotone" />
+            <UIcon v-else name="i-ph-house-line-duotone" />
           </component>
           <h1 class="min-w-0 flex-1 break-words text-base font-semibold leading-snug lg:text-lg">
             <span>{{ meta.title }}</span>
-            <a v-if="meta.label" :href="meta.url" target="_blank" rel="noopener" class="ml-1.5 inline-block text-sm font-normal op-fade lg:text-base hover:underline">{{ meta.label }}</a>
-            <ActionIconButton
+            <a v-if="meta.label" :href="meta.url" target="_blank" rel="noopener" class="ml-1.5 inline-block text-sm font-normal opacity-65 lg:text-base hover:underline">{{ meta.label }}</a>
+            <IconButton
               v-if="store.canRefresh"
-              icon="i-ph:arrows-clockwise-duotone"
-              :label="$t('common.refresh')" :tooltip="$t('common.refresh')"
+              icon="i-ph-arrows-clockwise-duotone"
+              :label="$t('common.refresh')"
               class="ml-1 inline-flex shrink-0 align-middle text-sm" @click="store.refresh()"
             />
           </h1>
@@ -135,11 +134,14 @@ watch(() => props.descriptionVisible ? 'description' : props.groupsVisable[0], (
             v-if="aiResult"
             class="flex shrink-0 items-center gap-1.5 text-sm"
           >
-            <ActionToggleGroup
-              :model-value="store.analyzeMode"
-              :options="analyzeOptions"
-              @update:model-value="store.setAnalyzeMode($event as GroupSource)"
-            />
+            <UTabs
+      :model-value="store.analyzeMode"
+      :items="analyzeOptions"
+      :content="false"
+      size="sm"
+      class="w-max"
+      @update:model-value="store.setAnalyzeMode($event as GroupSource)"
+    />
           </div>
 
           <DiffReviewThreadsToggle
@@ -164,23 +166,23 @@ watch(() => props.descriptionVisible ? 'description' : props.groupsVisable[0], (
       </div>
 
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-        <RouterLink v-if="parent && !isEmbedded" :to="parent.route" class="flex items-center gap-1.5 op-fade hover:underline">
+        <RouterLink v-if="parent && !isEmbedded" :to="parent.route" class="flex items-center gap-1.5 opacity-65 hover:underline">
           <span>{{ parent.label }}</span>
         </RouterLink>
         <span v-if="meta.author" class="flex items-center gap-1.5">
-          <span class="op-fade">{{ $t('pr.by') }}</span>
+          <span class="opacity-65">{{ $t('pr.by') }}</span>
           <GithubAvatar :login="meta.author.name" :avatar-url="meta.author.avatarUrl" :size="16" />
-          <a v-if="authorUrl" :href="authorUrl" target="_blank" rel="noopener" class="op-fade hover:underline">{{ meta.author.name }}</a>
-          <span v-else class="op-fade">{{ meta.author.name }}</span>
+          <a v-if="authorUrl" :href="authorUrl" target="_blank" rel="noopener" class="opacity-65 hover:underline">{{ meta.author.name }}</a>
+          <span v-else class="opacity-65">{{ meta.author.name }}</span>
         </span>
         <span v-if="meta.base && meta.head && !isEmbedded" class="max-w-full flex flex-wrap items-center gap-1 font-mono">
-          <span class="max-w-full truncate border border-base rounded bg-code px-2 py-0.5 text-xs font-mono">{{ meta.base.ref }}</span>
+          <span class="max-w-full truncate border border-default rounded bg-muted px-2 py-0.5 text-xs font-mono">{{ meta.base.ref }}</span>
           ←
-          <span class="max-w-full truncate border border-base rounded bg-code px-2 py-0.5 text-xs font-mono">{{ meta.head.ref }}</span>
+          <span class="max-w-full truncate border border-default rounded bg-muted px-2 py-0.5 text-xs font-mono">{{ meta.head.ref }}</span>
         </span>
         <DiffCommitSelector v-if="commitNav" :nav="commitNav" />
         <DiffStats v-if="!isWide" :additions="totalAdditions" :deletions="totalDeletions" />
-        <span v-if="aiResult?.sharedBy && store.analyzeMode !== 'rule-based'" class="flex items-center gap-1.5 border border-base rounded px2" :title="aiResult.model">
+        <span v-if="aiResult?.sharedBy && store.analyzeMode !== 'rule-based'" class="flex items-center gap-1.5 border border-default rounded px-2" :title="aiResult.model">
           <template v-if="aiResult.sharedBy === ACTIONS_BOT_LOGIN">
             {{ $t('pr.sharedAnalysis') }}
           </template>
@@ -190,8 +192,8 @@ watch(() => props.descriptionVisible ? 'description' : props.groupsVisable[0], (
             {{ aiResult.sharedBy }}
           </template>
         </span>
-        <span v-if="store.analysisStale && store.analyzeMode !== 'rule-based'" class="flex items-center gap-1.5 border border-base rounded px2 text-amber-700 dark:text-amber-400" :title="$t('share.staleTitle')">
-          <span class="i-ph:warning-circle-duotone shrink-0" aria-hidden="true" />
+        <span v-if="store.analysisStale && store.analyzeMode !== 'rule-based'" class="flex items-center gap-1.5 border border-default rounded px-2 text-amber-700 dark:text-amber-400" :title="$t('share.staleTitle')">
+          <UIcon name="i-ph-warning-circle-duotone" class="shrink-0" />
           {{ $t('share.staleTitle') }}
         </span>
         <DiffAnalyzeButton v-if="store.llm" :store="store" :document="document" />
@@ -218,18 +220,18 @@ watch(() => props.descriptionVisible ? 'description' : props.groupsVisable[0], (
   <nav
     v-if="!isWide"
     ref="mobileBarEl"
-    class="bg-base/95 sticky left-0 right-0 top-0 z-nav border-b border-base px-3 py-1.5 backdrop-blur-sm transition-shadow"
+    class="bg-default/95 sticky left-0 right-0 top-0 z-nav border-b border-default px-3 py-1.5 backdrop-blur-sm transition-shadow"
     :class="scrollY > 20 ? 'shadow-sm' : ''"
   >
-    <div class="mxa max-w-500 w-full flex items-center gap-2 text-sm">
+    <div class="mx-auto max-w-500 w-full flex items-center gap-2 text-sm">
       <button
         type="button"
-        class="flex shrink-0 items-center gap-1.5 border border-base rounded-md bg-base px-2 py-1 text-xs color-base transition-colors hover:bg-active"
+        class="flex shrink-0 items-center gap-1.5 border border-default rounded-md bg-default px-2 py-1 text-xs text-default transition-colors hover:bg-elevated"
         :aria-label="$t('file.openFileTree')"
         :title="$t('file.openFileTree')"
         @click="$emit('openFiles')"
       >
-        <span class="i-ph:sidebar-simple-duotone text-sm" aria-hidden="true" />
+        <UIcon name="i-ph-sidebar-simple-duotone" class="text-sm" />
         <span class="hidden sm:inline">{{ $t('file.files') }}</span>
       </button>
 
@@ -241,12 +243,12 @@ watch(() => props.descriptionVisible ? 'description' : props.groupsVisable[0], (
           v-if="hasDescription"
           type="button"
           data-mobile-tab="description"
-          class="flex shrink-0 items-center gap-1 whitespace-nowrap border border-b-2 border-base rounded-t px-2 py-1 text-xs color-base transition-all hover:bg-active"
-          :class="descriptionVisible ? 'border-b-current bg-active op-100' : 'op-fade hover:op-100'"
+          class="flex shrink-0 items-center gap-1 whitespace-nowrap border border-b-2 border-default rounded-t px-2 py-1 text-xs text-default transition-all hover:bg-elevated"
+          :class="descriptionVisible ? 'border-b-current bg-elevated opacity-100' : 'opacity-65 hover:opacity-100'"
           :aria-current="descriptionVisible ? 'location' : undefined"
           @click="$emit('selectDescription')"
         >
-          <span class="i-ph:text-align-left" aria-hidden="true" />
+          <UIcon name="i-ph-text-align-left" />
           <span>{{ $t('pr.description') }}</span>
         </button>
         <button
@@ -254,10 +256,10 @@ watch(() => props.descriptionVisible ? 'description' : props.groupsVisable[0], (
           :key="group.key"
           type="button"
           :data-mobile-tab="group.key"
-          class="flex shrink-0 items-center gap-1 whitespace-nowrap border border-b-2 border-base rounded-t px-2 py-1 text-xs transition-all hover:bg-active"
+          class="flex shrink-0 items-center gap-1 whitespace-nowrap border border-b-2 border-default rounded-t px-2 py-1 text-xs transition-all hover:bg-elevated"
           :class="[
             CATEGORY_COLOR_CLASS[group.category],
-            groupsVisable.includes(group.key) ? 'border-b-current bg-active op-100' : 'op-fade hover:op-100',
+            groupsVisable.includes(group.key) ? 'border-b-current bg-elevated opacity-100' : 'opacity-65 hover:opacity-100',
           ]"
           :aria-current="groupsVisable.includes(group.key) ? 'location' : undefined"
           @click="scrollToGroup(group.key)"
@@ -267,14 +269,14 @@ watch(() => props.descriptionVisible ? 'description' : props.groupsVisable[0], (
             class="text-xs"
             :class="groupsVisable.includes(group.key) ? '' : 'saturate-0'"
           />
-          <span class="color-base">{{ group.label }}</span>
-          <span class="text-[11px] color-base op-mute">{{ countGroupFiles(group) }}</span>
-          <DisplayDonut
+          <span class="text-default">{{ group.label }}</span>
+          <span class="text-[11px] text-default opacity-50">{{ countGroupFiles(group) }}</span>
+          <ProgressRing
             v-if="groupProgress(group, store.reviewed) !== 0"
             :value="groupProgress(group, store.reviewed)"
             :size="12"
             :thickness="2"
-            class="color-base"
+            class="text-default"
           />
         </button>
       </div>

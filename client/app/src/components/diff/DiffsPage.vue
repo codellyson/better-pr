@@ -2,10 +2,6 @@
 import type { CommitNav } from '../../composables/useCommitView'
 import type { DiffsStore } from '../../stores/types'
 import type { ChatDraft } from '../chat/chat-quotes'
-import ActionButton from '@antfu/design/components/Action/ActionButton.vue'
-import FeedbackEmptyState from '@antfu/design/components/Feedback/FeedbackEmptyState.vue'
-import FeedbackLoading from '@antfu/design/components/Feedback/FeedbackLoading.vue'
-import FormCheckbox from '@antfu/design/components/Form/FormCheckbox.vue'
 import { Markdown } from '@comark/vue'
 import mermaid from '@comark/vue/plugins/mermaid'
 import { Virtualizer } from '@pierre/diffs'
@@ -13,6 +9,7 @@ import { useElementBounding, useElementSize, useEventListener } from '@vueuse/co
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, useId, useTemplateRef, watch } from 'vue'
 import { scrollToElement, scrollToFile } from '../../composables/scrollToFile'
 import { useDragResize } from '../../composables/useDragResize'
+import LoadingState from '../LoadingState.vue'
 import { autoRefresh } from '../../state/auto-refresh'
 import { CHAT_PANEL_DOCK_MIN_WIDTH } from '../../state/chat-panel'
 import { GROUP_SIDEBAR_MAX_RATIO, GROUP_SIDEBAR_MIN_WIDTH, groupSidebarWidth, isWide, showGroupSidebar } from '../../state/group-nav'
@@ -227,30 +224,27 @@ function refreshFromBanner() {
 <template>
   <div
     ref="root"
-    class="diffs-page bg-base color-base"
+    class="diffs-page bg-default text-default"
     :style="styles"
   >
     <div>
       <template v-if="isLoading && !diff">
-        <div class="mxa max-w-500 w-full px-4 py-12">
+        <div class="mx-auto max-w-500 w-full px-4 py-12">
           <slot name="loading">
-            <FeedbackLoading :text="$t('common.loading')" />
+            <LoadingState :text="$t('common.loading')" />
           </slot>
         </div>
       </template>
       <template v-else-if="error">
-        <div class="mxa max-w-500 w-full flex flex-col gap-8 px-4 py-12">
+        <div class="mx-auto max-w-500 w-full flex flex-col gap-8 px-4 py-12">
           <slot name="error" :error="error" :retry="() => store?.load()">
-            <FeedbackEmptyState icon="i-ph:warning-duotone" :title="$t('pr.somethingWrong')">
-              <template #hint>
-                {{ error.message }}
-              </template>
+            <UEmpty icon="i-ph-warning-duotone" variant="naked" :title="$t('pr.somethingWrong')" :description="error.message">
               <template #actions>
-                <ActionButton variant="primary" @click="store?.load()">
+                <UButton @click="store?.load()">
                   {{ $t('common.retry') }}
-                </ActionButton>
+                </UButton>
               </template>
-            </FeedbackEmptyState>
+            </UEmpty>
           </slot>
         </div>
       </template>
@@ -285,20 +279,20 @@ function refreshFromBanner() {
         <button
           v-if="!isWide && !fileDrawerOpen"
           type="button"
-          class="bg-base/95 fixed bottom-[calc(var(--ship-bar-height,0px)+1rem)] left-4 z-dropdown flex items-center gap-1.5 border border-base rounded-full px-3 py-2 text-xs color-base shadow-lg backdrop-blur-sm transition-colors hover:bg-active"
+          class="bg-default/95 fixed bottom-[calc(var(--ship-bar-height,0px)+1rem)] left-4 z-dropdown flex items-center gap-1.5 border border-default rounded-full px-3 py-2 text-xs text-default shadow-lg backdrop-blur-sm transition-colors hover:bg-elevated"
           :aria-label="$t('file.openFileTree')"
           :title="$t('file.openFileTree')"
           @click="fileDrawerOpen = true"
         >
-          <span class="i-ph:tree-view-duotone text-base" aria-hidden="true" />
+          <UIcon name="i-ph-tree-view-duotone" class="text-base" />
           <span>{{ $t('file.files') }}</span>
-          <span class="font-mono op-fade">{{ reviewedCount }}/{{ totalFiles }}</span>
+          <span class="font-mono opacity-65">{{ reviewedCount }}/{{ totalFiles }}</span>
         </button>
 
         <!-- The sidebar sits at the viewport's left edge, outside the max-width column, so it doesn't narrow the diffs on wide screens. -->
         <div ref="sidebarRow" class="flex">
           <!-- The aside stretches to the full row height so its border does too; the content inside sticks. -->
-          <aside v-if="showGroupSidebar" ref="sidebar" class="relative w-64 shrink-0 border-r border-base" :style="sidebarStyle">
+          <aside v-if="showGroupSidebar" ref="sidebar" class="relative w-64 shrink-0 border-r border-default" :style="sidebarStyle">
             <div class="sticky top-[calc(var(--diffs-header-height)+10px)] max-h-[calc(100vh-var(--diffs-header-height)-20px)] overflow-auto py-3 pl-3 pr-2">
               <DiffGroupSidebar
                 :groups="groups"
@@ -327,12 +321,12 @@ function refreshFromBanner() {
             </div>
           </aside>
 
-          <div class="mxa max-w-500 min-w-0 flex flex-auto flex-col gap-4">
+          <div class="mx-auto max-w-500 min-w-0 flex flex-auto flex-col gap-4">
             <section
               v-if="diff.description?.trim()"
               :id="descriptionId"
               :aria-labelledby="`${descriptionId}-title`"
-              class="scroll-mt-[calc(var(--diffs-header-height)+10px)] border-b border-base p-4"
+              class="scroll-mt-[calc(var(--diffs-header-height)+10px)] border-b border-default p-4"
             >
               <h2 :id="`${descriptionId}-title`" class="mb-3 font-semibold">
                 {{ $t('pr.description') }}
@@ -351,22 +345,22 @@ function refreshFromBanner() {
               <button
                 v-if="descriptionCollapsible"
                 type="button"
-                class="mt-2 flex items-center gap-1 text-sm color-muted hover:color-base"
+                class="mt-2 flex items-center gap-1 text-sm text-muted hover:text-default"
                 :aria-expanded="descriptionOpen"
                 @click="descriptionOpen = !descriptionOpen"
               >
-                <span :class="descriptionOpen ? 'i-ph:caret-up' : 'i-ph:caret-down'" aria-hidden="true" />
+                <UIcon :name="descriptionOpen ? 'i-ph-caret-up' : 'i-ph-caret-down'" />
                 {{ descriptionOpen ? $t('pr.descriptionCollapse') : $t('pr.descriptionExpand') }}
               </button>
             </section>
             <slot name="stale" :refresh="() => store?.refresh()">
-              <div v-if="isStale" class="mb-4 flex flex-wrap items-center justify-between gap-3 border border-amber:20 rounded-lg bg-amber:10 bg-raised px-3 py-2 text-sm text-amber-700 dark:text-amber-400">
+              <div v-if="isStale" class="mb-4 flex flex-wrap items-center justify-between gap-3 border border-amber-400/20 rounded-lg bg-amber-400/10 bg-elevated/50 px-3 py-2 text-sm text-amber-700 dark:text-amber-400">
                 <span>{{ $t('pr.newCommits') }}</span>
                 <div class="flex items-center gap-3">
-                  <FormCheckbox v-model="autoRefreshNextTime" :label="$t('pr.autoRefreshNextTime')" />
-                  <ActionButton size="sm" @click="refreshFromBanner">
+                  <UCheckbox v-model="autoRefreshNextTime" :label="$t('pr.autoRefreshNextTime')" />
+                  <UButton color="neutral" variant="outline" size="sm" @click="refreshFromBanner">
                     {{ $t('common.refresh') }}
-                  </ActionButton>
+                  </UButton>
                 </div>
               </div>
             </slot>
@@ -376,7 +370,7 @@ function refreshFromBanner() {
             <ReviewSummaries v-if="store?.reviews" :summaries="store.reviews.summaries" />
 
             <Suspense v-if="grouped?.overallSummary">
-              <Markdown :value="grouped?.overallSummary" class="border-b border-base px-4 pb-2 text-sm op-fade" />
+              <Markdown :value="grouped?.overallSummary" class="border-b border-default px-4 pb-2 text-sm opacity-65" />
             </Suspense>
 
             <DiffGroup
@@ -391,7 +385,7 @@ function refreshFromBanner() {
             />
 
             <!-- To leave some space at the end of the diff -->
-            <div class="mt-200 p2 text-center text-xs italic op50">
+            <div class="mt-200 p-2 text-center text-xs italic opacity-50">
               {{ $t('pr.endOfDiff') }}
             </div>
           </div>
@@ -407,7 +401,7 @@ function refreshFromBanner() {
         </div>
       </template>
       <template v-else>
-        <div class="mxa max-w-500 w-full px-4 py-12">
+        <div class="mx-auto max-w-500 w-full px-4 py-12">
           <slot name="empty" />
         </div>
       </template>

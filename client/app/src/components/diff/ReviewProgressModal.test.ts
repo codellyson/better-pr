@@ -1,5 +1,5 @@
 import type { DiffsPayload } from '@pulls.review/core/types'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
 import partiallyReviewed from '../../../test/fixtures/synthetic/partially-reviewed.json'
 import { i18n } from '../../i18n'
@@ -16,13 +16,14 @@ const allShas = diff.files.map(file => file.sha).sort()
 let wrapper: ReturnType<typeof mount> | undefined
 afterEach(() => wrapper?.unmount())
 
-function mountModal(input: { reviewed?: string[], changedSinceReviewed?: string[] }) {
+async function mountModal(input: { reviewed?: string[], changedSinceReviewed?: string[] }) {
   const store = createMockDiffsStore({ diff, ...input })
   wrapper = mount(ReviewProgressModal, {
     props: { open: true, store },
     global: { plugins: [i18n] },
     attachTo: document.body,
   })
+  await flushPromises()
   return store
 }
 
@@ -37,8 +38,8 @@ async function click(label: string) {
 }
 
 describe('reviewProgressModal', () => {
-  it('lists every file with its status', () => {
-    mountModal({ reviewed: ['sha-a'], changedSinceReviewed: ['src/b.ts'] })
+  it('lists every file with its status', async () => {
+    await mountModal({ reviewed: ['sha-a'], changedSinceReviewed: ['src/b.ts'] })
     expect(rows()).toEqual([
       ['README.md', 'Not reviewed'],
       ['src/a.ts', 'Reviewed'],
@@ -48,7 +49,7 @@ describe('reviewProgressModal', () => {
   })
 
   it('inverts, marks all and resets through the store', async () => {
-    const store = mountModal({ reviewed: ['sha-a'], changedSinceReviewed: ['src/b.ts'] })
+    const store = await mountModal({ reviewed: ['sha-a'], changedSinceReviewed: ['src/b.ts'] })
 
     await click('Invert review state')
     expect([...store.reviewed].sort()).toEqual(['sha-b', 'sha-c', 'sha-d'])

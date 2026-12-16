@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import type { AgentMessage } from '@earendil-works/pi-agent-core'
 import type { ToolCall } from '@earendil-works/pi-ai'
-import ActionButton from '@antfu/design/components/Action/ActionButton.vue'
 import { Markdown } from '@comark/vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -50,7 +49,7 @@ function toolCallLabel(call: ToolCall) {
 
 <template>
   <div v-if="message.role === 'user'" class="flex justify-end">
-    <div class="max-w-[85%] whitespace-pre-wrap break-words rounded-lg bg-active px-3 py-2 text-sm">
+    <div class="max-w-[85%] whitespace-pre-wrap break-words rounded-lg bg-elevated px-3 py-2 text-sm">
       {{ userText }}
     </div>
   </div>
@@ -60,27 +59,27 @@ function toolCallLabel(call: ToolCall) {
       <Suspense v-if="part.type === 'text' && part.text.trim()">
         <Markdown :value="part.text" :streaming="message.stopReason === 'pending'" class="chat-markdown min-w-0 self-stretch" />
       </Suspense>
-      <div v-else-if="part.type === 'toolCall'" class="flex items-center gap-1.5 text-xs op-mute">
-        <span class="i-ph:wrench-duotone" aria-hidden="true" />
+      <div v-else-if="part.type === 'toolCall'" class="flex items-center gap-1.5 text-xs opacity-50">
+        <UIcon name="i-ph-wrench-duotone" />
         {{ toolCallLabel(part) }}
       </div>
     </template>
     <div v-if="message.stopReason === 'error'" class="flex flex-wrap items-center gap-2 text-sm text-red-500">
       <span class="break-words">{{ message.errorMessage ?? $t('chat.requestFailed') }}</span>
-      <ActionButton v-if="retryable" size="sm" icon="i-ph:arrow-clockwise-duotone" @click="$emit('retry')">
+      <UButton color="neutral" variant="outline" v-if="retryable" size="sm" icon="i-ph-arrow-clockwise-duotone" @click="$emit('retry')">
         {{ $t('common.retry') }}
-      </ActionButton>
+      </UButton>
     </div>
-    <span v-else-if="message.stopReason === 'aborted'" class="border border-base rounded px-1.5 text-xs op-mute">{{ $t('chat.stopped') }}</span>
+    <span v-else-if="message.stopReason === 'aborted'" class="border border-default rounded px-1.5 text-xs opacity-50">{{ $t('chat.stopped') }}</span>
   </div>
 
-  <div v-else-if="groupingNotice" class="flex items-center gap-1.5 text-xs op-mute">
-    <span class="i-ph:tree-structure-duotone" aria-hidden="true" />
+  <div v-else-if="groupingNotice" class="flex items-center gap-1.5 text-xs opacity-50">
+    <UIcon name="i-ph-tree-structure-duotone" />
     {{ groupingNotice }}
   </div>
 
-  <div v-else-if="toolError" class="flex items-start gap-1.5 text-xs op-mute">
-    <span class="i-ph:warning-duotone mt-0.5 shrink-0" aria-hidden="true" />
+  <div v-else-if="toolError" class="flex items-start gap-1.5 text-xs opacity-50">
+    <UIcon name="i-ph-warning-duotone" class="mt-0.5 shrink-0" />
     <span class="whitespace-pre-wrap break-words">{{ toolError }}</span>
   </div>
 </template>

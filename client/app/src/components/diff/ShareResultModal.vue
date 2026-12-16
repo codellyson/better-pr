@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type { DiffsStore } from '../../stores/types'
-import ActionButton from '@antfu/design/components/Action/ActionButton.vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppModal from '../AppModal.vue'
@@ -43,7 +42,6 @@ async function confirm() {
   <AppModal
     :title="$t(shared.ownComment ? 'share.titleUpdate' : 'share.titleShare')"
     :open="open"
-    :document="document"
     @update:open="emit('update:open', $event)"
   >
     <div class="w-full flex flex-col gap-3 text-sm">
@@ -63,7 +61,7 @@ async function confirm() {
       </i18n-t>
 
       <div class="flex flex-col gap-1">
-        <p class="op-fade">
+        <p class="opacity-65">
           {{ $t('share.contains') }}
         </p>
         <ul class="flex flex-col list-disc gap-0.5 pl-5">
@@ -74,17 +72,17 @@ async function confirm() {
           </i18n-t>
           <li>{{ $t('share.containsJson') }}</li>
         </ul>
-        <p class="op-fade">
+        <p class="opacity-65">
           {{ $t('share.excludes') }}
         </p>
       </div>
 
-      <p class="op-fade">
+      <p class="opacity-65">
         {{ $t('share.anyoneCanLoad') }}
       </p>
 
-      <div v-if="notEnglish" class="flex items-start gap-2 border border-amber:20 rounded-lg bg-amber:10 px-3 py-2 text-amber-700 dark:text-amber-400">
-        <span class="i-ph:globe-duotone mt-0.5 shrink-0" aria-hidden="true" />
+      <div v-if="notEnglish" class="flex items-start gap-2 border border-amber-400/20 rounded-lg bg-amber-400/10 px-3 py-2 text-amber-700 dark:text-amber-400">
+        <UIcon name="i-ph-globe-duotone" class="mt-0.5 shrink-0" />
         <span>{{ $t('share.englishRecommended') }}</span>
       </div>
 
@@ -93,12 +91,12 @@ async function confirm() {
       </p>
 
       <div class="flex justify-end gap-2">
-        <ActionButton variant="text" :disabled="shared.isSharing" @click="emit('update:open', false)">
+        <UButton color="neutral" variant="ghost" :disabled="shared.isSharing" @click="emit('update:open', false)">
           {{ $t('common.cancel') }}
-        </ActionButton>
-        <ActionButton variant="primary" icon="i-ph:share-network-duotone" :loading="shared.isSharing" @click="confirm">
+        </UButton>
+        <UButton icon="i-ph-share-network-duotone" :loading="shared.isSharing" @click="confirm">
           {{ confirmLabel }}
-        </ActionButton>
+        </UButton>
       </div>
     </div>
   </AppModal>

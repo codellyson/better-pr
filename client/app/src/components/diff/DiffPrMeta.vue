@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import type { DiffsStore } from '../../stores/types'
-import DisplayDonut from '@antfu/design/components/Display/DisplayDonut.vue'
 import { computed, ref } from 'vue'
 import DiffReviewButton from './DiffReviewButton.vue'
 import DiffStats from './DiffStats.vue'
 import ReviewProgressModal from './ReviewProgressModal.vue'
 import ReviewSubmitModal from './ReviewSubmitModal.vue'
+import ProgressRing from '../ProgressRing.vue'
 
 const props = defineProps<{
   document?: Document | ShadowRoot
@@ -31,12 +31,12 @@ const progressModalOpen = ref(false)
     <DiffStats v-if="!compact" :additions="additions" :deletions="deletions" />
     <button
       type="button"
-      class="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 py-0.5 transition -mx-1.5 hover:bg-hover"
+      class="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 py-0.5 transition -mx-1.5 hover:bg-elevated/60"
       :title="$t('reviewProgress.title')"
       :aria-expanded="progressModalOpen"
       @click="progressModalOpen = true"
     >
-      <DisplayDonut :value="progress" :size="compact ? 16 : 18" :thickness="3" />
+      <ProgressRing :value="progress" :size="compact ? 16 : 18" :thickness="3" />
       <span v-if="compact" class="text-xs font-mono">{{ reviewedCount }}<span class="opacity-50">/{{ totalFiles }}</span></span>
       <span v-else>{{ reviewedCount }} <span class="text-xs opacity-50">{{ $t('pr.reviewedOf', { total: totalFiles }) }}</span></span>
     </button>

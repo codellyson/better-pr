@@ -1,9 +1,6 @@
 <script setup lang="ts">
 import type { ReviewVerdict } from '@pulls.review/core/types'
 import type { DiffsStoreReviews } from '../../stores/types'
-import ActionButton from '@antfu/design/components/Action/ActionButton.vue'
-import ActionToggleGroup from '@antfu/design/components/Action/ActionToggleGroup.vue'
-import FormTextarea from '@antfu/design/components/Form/FormTextarea.vue'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppModal from '../AppModal.vue'
@@ -59,52 +56,52 @@ async function run(action: () => Promise<void>) {
   <AppModal
     :title="$t('review.reviewChanges')"
     :open="open"
-    :document="document"
     @update:open="emit('update:open', $event)"
   >
     <div class="w-full flex flex-col gap-3 p-3">
-      <p v-if="reviews.pendingCommentCount > 0" class="text-sm op-fade">
+      <p v-if="reviews.pendingCommentCount > 0" class="text-sm opacity-65">
         {{ $t('review.includesPending', { n: reviews.pendingCommentCount }, reviews.pendingCommentCount) }}
       </p>
-      <FormTextarea
+      <UTextarea
         v-model="body"
         :rows="4"
         :placeholder="$t('review.summaryPlaceholder')"
         :disabled="busy"
-        :invalid="!!error"
-      />
+        :color="!!error ? 'error' : undefined" :highlight="!!error" class="w-full" />
 
       <p v-if="error" class="text-sm text-red-600 dark:text-red-400">
         {{ error }}
       </p>
       <div class="flex flex-wrap items-center justify-end gap-2">
-        <ActionToggleGroup
-          :model-value="verdict"
-          :options="verdictOptions"
-          @update:model-value="value => { if (value) verdict = value as ReviewVerdict }"
-        />
+        <UTabs
+      :model-value="verdict"
+      :items="verdictOptions"
+      :content="false"
+      size="sm"
+      class="w-max"
+      @update:model-value="verdict = $event as ReviewVerdict"
+    />
         <div class="flex-auto" />
-        <ActionButton
+        <UButton
           v-if="reviews.pendingReview"
-          variant="text"
+          color="neutral" variant="ghost"
           class="text-red-600 dark:text-red-400"
           :disabled="busy"
           @click="run(() => props.reviews.discardPendingReview())"
         >
           {{ $t('review.discard') }}
-        </ActionButton>
+        </UButton>
         <div class="flex-auto" />
-        <ActionButton
-          variant="primary"
-          class="px3"
+        <UButton
+          class="px-3"
           :loading="busy"
           :disabled="verdict !== 'APPROVE' && !body.trim() && reviews.pendingCommentCount === 0"
           @click="run(() => props.reviews.submitReview(verdict, body))"
         >
           {{ $t('common.submit') }}
-        </ActionButton>
+        </UButton>
       </div>
-      <p v-if="isOwnPr" class="text-xs color-muted">
+      <p v-if="isOwnPr" class="text-xs text-muted">
         {{ $t('review.ownPrCommentOnly') }}
       </p>
     </div>

@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type { DiffsStore } from '../../stores/types'
-import ActionButton from '@antfu/design/components/Action/ActionButton.vue'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { openSettings } from '../../state/settingsModal'
@@ -22,10 +21,10 @@ const statusOpen = ref(false)
 
 const icon = computed(() => {
   if (llm.value.isAnalyzing)
-    return 'i-ph:spinner-duotone animate-spin'
+    return 'i-ph-spinner-duotone'
   if (llm.value.error)
-    return `i-ph:warning-circle-duotone ${hasAiResult.value ? 'text-red-500' : 'text-red-100'}`
-  return 'i-ph:sparkle-duotone'
+    return 'i-ph-warning-circle-duotone'
+  return 'i-ph-sparkle-duotone'
 })
 
 const label = computed(() => {
@@ -53,26 +52,27 @@ function onClick() {
 </script>
 
 <template>
-  <ActionButton
+  <UButton
     v-if="!llm.isSetup"
     class="shrink-0 text-xs shadow"
     size="sm"
-    icon="i-ph:key-duotone"
-    variant="primary"
+    icon="i-ph-key-duotone"
     @click="openSettings('ai')"
   >
     {{ $t('analyze.setupKeys') }}
-  </ActionButton>
-  <ActionButton
+  </UButton>
+  <UButton
     v-else-if="!hasAiResult || hasStatus || store.analyzeMode !== 'rule-based'"
     class="shrink-0 text-xs"
-    :variant="hasAiResult ? 'text' : 'primary'"
+    :color="llm.error ? 'error' : hasAiResult ? 'neutral' : 'primary'"
+    :variant="hasAiResult ? 'ghost' : 'solid'"
+    :loading="llm.isAnalyzing"
     :icon="icon"
     :title="title"
     @click="onClick"
   >
     {{ label }}
-  </ActionButton>
+  </UButton>
 
   <AnalyzeStatusModal :open="statusOpen && hasStatus" :store="store" :document="document" @update:open="statusOpen = $event" />
 </template>

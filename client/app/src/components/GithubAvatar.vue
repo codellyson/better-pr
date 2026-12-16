@@ -21,9 +21,9 @@ watch(src, () => {
     role="img"
     :aria-label="$t('common.avatar', { login })"
     :style="{ width: `${size}px`, height: `${size}px` }"
-    class="inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-raised"
+    class="inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-elevated/50"
   >
     <img v-if="src && !failed" :src="src" alt="" class="h-full w-full object-cover" @error="failed = true">
-    <span v-else aria-hidden="true" class="text-xs font-medium leading-none op-fade">{{ login.charAt(0).toUpperCase() || '?' }}</span>
+    <span v-else aria-hidden="true" class="text-xs font-medium leading-none opacity-65">{{ login.charAt(0).toUpperCase() || '?' }}</span>
   </span>
 </template>

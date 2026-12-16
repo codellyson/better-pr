@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import ActionIconButton from '@antfu/design/components/Action/ActionIconButton.vue'
 import { openSettings, settingsModalOpen } from '../state/settingsModal'
 import DarkToggle from './DarkToggle.vue'
 import SettingsModal from './settings/SettingsModal.vue'
+import IconButton from './IconButton.vue'
 
 defineProps<{
   document?: Document | ShadowRoot
@@ -20,7 +20,7 @@ const isEmbedded = import.meta.env.PR_EMBED
 <template>
   <div class="flex shrink-0 items-center gap-1">
     <slot />
-    <ActionIconButton icon="i-ph:gear-duotone" :label="$t('common.settings')" :tooltip="$t('common.settings')" @click="openSettings()" />
+    <IconButton icon="i-ph-gear-duotone" :label="$t('common.settings')" @click="openSettings()" />
     <DarkToggle v-if="!isEmbedded" />
   </div>
   <SettingsModal v-if="!isEmbedded" v-model:open="settingsModalOpen" :document="document" />

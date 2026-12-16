@@ -14,11 +14,11 @@ const LETTER: Record<FileChangeStatus, string> = {
 }
 
 const COLOR_CLASS: Record<FileChangeStatus, string> = {
-  added: 'color-success-500 bg-success-500:10',
-  removed: 'color-error-500 bg-error-500:10',
-  modified: 'color-warning-500 bg-warning-500:10',
-  renamed: 'color-blue-500 bg-blue-500:10',
-  copied: 'color-blue-500 bg-blue-500:10',
+  added: 'text-success bg-success/10',
+  removed: 'text-error bg-error/10',
+  modified: 'text-warning bg-warning/10',
+  renamed: 'text-blue-500 bg-blue-500/10',
+  copied: 'text-blue-500 bg-blue-500/10',
 }
 </script>
 

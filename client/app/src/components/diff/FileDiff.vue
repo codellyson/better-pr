@@ -3,9 +3,6 @@ import type { DiffLineAnnotation, FileDiffLoadedFiles, FileDiffOptions, Selected
 import type { CommentThread, DiffSide, FileChange, ReviewDraftTarget } from '@pulls.review/core/types'
 import type { DiffsStore } from '../../stores/types'
 import type { ResolvedNote } from './group-utils'
-import ActionButton from '@antfu/design/components/Action/ActionButton.vue'
-import ActionIconButton from '@antfu/design/components/Action/ActionIconButton.vue'
-import DisplayFilePath from '@antfu/design/components/Display/DisplayFilePath.vue'
 import { FileDiff as PierreFileDiff, VirtualizedFileDiff } from '@pierre/diffs'
 import { useIntersectionObserver } from '@vueuse/core'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, useTemplateRef, watch } from 'vue'
@@ -30,6 +27,8 @@ import ReviewCheckbox from './ReviewCheckbox.vue'
 import ReviewThreadCard from './ReviewThreadCard.vue'
 import { isTestFile } from './test-files'
 import TestMark from './TestMark.vue'
+import FilePath from '../FilePath.vue'
+import IconButton from '../IconButton.vue'
 
 const props = defineProps<{
   store: DiffsStore
@@ -40,13 +39,6 @@ const props = defineProps<{
 
 const status = computed(() => reviewStatus(props.store, props.file))
 const isReviewed = computed(() => status.value === 'reviewed')
-const reviewToggleClass = computed(() => {
-  if (status.value === 'reviewed')
-    return 'btn-action-active'
-  if (status.value === 'changed')
-    return 'op100! border-orange-500/50! text-orange-700 dark:text-orange-400'
-  return ''
-})
 const isCritical = computed(() => fileIsCritical(props.notes))
 const isTest = computed(() => isTestFile(props.file.path))
 const fileNotes = computed(() => props.notes?.filter(note => !note.anchor) ?? [])
@@ -418,75 +410,77 @@ defineExpose({
 </script>
 
 <template>
-  <div class="sticky top-[calc(var(--diffs-header-height)-1px)] z-file-diff-header mt-2 bg-base">
+  <div class="sticky top-[calc(var(--diffs-header-height)-1px)] z-file-diff-header mt-2 bg-default">
     <header
       :id="`file-${file.sha}`"
       ref="header"
-      class="relative flex items-center justify-between gap-2 overflow-hidden border border-base px-2 py-1.5"
+      class="relative flex items-center justify-between gap-2 overflow-hidden border border-default px-2 py-1.5"
       role="button"
-      :class="[collapsed ? 'rounded-lg' : 'rounded-t-lg', isTest ? 'bg-green:8' : 'bg-base']"
+      :class="[collapsed ? 'rounded-lg' : 'rounded-t-lg', isTest ? 'bg-green-400/8' : 'bg-default']"
       @click.self="collapsed = !collapsed"
     >
       <div class="min-w-0 flex items-center gap-2 text-sm">
-        <DisplayFilePath :path="file.path" class="min-w-0" />
+        <FilePath :path="file.path" class="min-w-0" />
         <TestMark v-if="isTest" />
         <CriticalMark v-if="isCritical" />
       </div>
       <div class="flex shrink-0 items-center gap-2">
-        <ActionButton v-if="selectionQuote" size="sm" icon="i-ph:chat-circle-dots-duotone" class="my--1" @click="askAboutSelection">
+        <UButton color="neutral" variant="outline" v-if="selectionQuote" size="sm" icon="i-ph-chat-circle-dots-duotone" class="-my-1" @click="askAboutSelection">
           {{ $t('chat.askAboutSelection') }}
-        </ActionButton>
-        <span v-if="resolvedCount" class="text-xs op-fade">{{ $t('file.resolved', { n: resolvedCount }) }}</span>
+        </UButton>
+        <span v-if="resolvedCount" class="text-xs opacity-65">{{ $t('file.resolved', { n: resolvedCount }) }}</span>
         <DiffStats v-if="!file.isBinary" :additions="file.additions" :deletions="file.deletions" />
-        <span v-else class="text-xs op-fade">{{ $t('file.binary') }}</span>
+        <span v-else class="text-xs opacity-65">{{ $t('file.binary') }}</span>
         <FileStatus :status="file.status" />
         <span v-if="fullFileError" class="text-xs text-red-500" :title="fullFileError.message">{{ $t('file.loadFailed') }}</span>
-        <ActionIconButton
+        <IconButton
           v-if="canLoadFullFile || isLoadingFullFile"
           compact
-          :icon="isLoadingFullFile ? 'i-ph:spinner-duotone animate-spin' : 'i-ph:file-text-duotone'"
+          icon="i-ph-file-text-duotone" :loading="isLoadingFullFile"
           :disabled="isLoadingFullFile"
           :label="$t('file.loadFull')"
-          :tooltip="$t('file.loadFull')"
           @click="loadFullFile"
         />
         <!-- A labeled button-sized target on the right (like GitHub's "Viewed"), not a bare 16px box. -->
-        <label
-          class="btn-action-sm my--1 cursor-pointer select-none"
-          :class="reviewToggleClass"
+        <UButton
+          as="label"
+          size="sm"
+          :color="status === 'changed' ? 'warning' : status === 'reviewed' ? 'primary' : 'neutral'"
+          :variant="status === 'unreviewed' ? 'outline' : 'subtle'"
+          class="-my-1 cursor-pointer select-none"
         >
           <ReviewCheckbox :status="status" @update="store.setReviewed([file.sha], $event)" />
-          <span>{{ $t('file.reviewed') }}</span>
-        </label>
-        <ActionIconButton
+          {{ $t('file.reviewed') }}
+        </UButton>
+        <IconButton
           compact
-          :icon="collapsed ? 'i-ph:caret-right' : 'i-ph:caret-down'"
+          :icon="collapsed ? 'i-ph-caret-right' : 'i-ph-caret-down'"
           :label="$t(collapsed ? 'file.expand' : 'file.collapse')"
           @click="collapsed = !collapsed"
         />
       </div>
     </header>
   </div>
-  <div v-if="!collapsed" class="overflow-hidden border-x border-b border-base rounded-b-xl">
-    <div v-if="status === 'changed'" class="flex flex-wrap items-center justify-between gap-2 border-b border-orange:20 bg-orange:10 px-3 py-1.5 text-sm text-orange-700 dark:text-orange-400">
+  <div v-if="!collapsed" class="overflow-hidden border-x border-b border-default rounded-b-xl">
+    <div v-if="status === 'changed'" class="flex flex-wrap items-center justify-between gap-2 border-b border-orange-400/20 bg-orange-400/10 px-3 py-1.5 text-sm text-orange-700 dark:text-orange-400">
       <span class="flex items-center gap-1.5">
-        <span class="i-ph:warning-circle-duotone shrink-0" aria-hidden="true" />
+        <UIcon name="i-ph-warning-circle-duotone" class="shrink-0" />
         {{ $t('file.changedSinceReviewed') }}
       </span>
-      <ActionButton size="sm" @click="store.setReviewed([file.sha], true)">
+      <UButton color="neutral" variant="outline" size="sm" @click="store.setReviewed([file.sha], true)">
         {{ $t('file.markReviewed') }}
-      </ActionButton>
+      </UButton>
     </div>
-    <div v-if="fileNotes.length" class="mb-2 flex flex-col border-b border-base">
+    <div v-if="fileNotes.length" class="mb-2 flex flex-col border-b border-default">
       <AnalysisNoteCard v-for="(note, index) in fileNotes" :key="index" :note="note" :borderless="true" />
     </div>
-    <div v-if="file.isBinary" class="p-4 text-sm op-fade">
+    <div v-if="file.isBinary" class="p-4 text-sm opacity-65">
       {{ $t('file.binaryNotShown') }}
     </div>
-    <div v-else-if="file.truncated && !fullFileLoaded" class="p-4 text-sm op-fade">
+    <div v-else-if="file.truncated && !fullFileLoaded" class="p-4 text-sm opacity-65">
       {{ $t('file.tooLarge') }}
     </div>
-    <div v-else ref="container" :class="status === 'changed' ? 'mb--2' : 'my--2'">
+    <div v-else ref="container" :class="status === 'changed' ? '-mb-2' : '-my-2'">
       <!--
         Light-DOM children projected into pierre's shadow-DOM annotation rows via
         named slots (`annotation-<side>-<line>`), mirroring the library's own
@@ -509,7 +503,7 @@ defineExpose({
           :thread="thread"
           :reviews="store.reviews!"
         />
-        <div v-if="group.hasDraft" class="my-1 max-w-200 overflow-hidden border border-base rounded-lg bg-base">
+        <div v-if="group.hasDraft" class="my-1 max-w-200 overflow-hidden border border-default rounded-lg bg-default">
           <CommentComposer
             :has-pending-review="!!store.reviews!.pendingReview"
             :busy="draftBusy"
