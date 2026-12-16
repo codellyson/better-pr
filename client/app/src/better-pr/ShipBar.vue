@@ -8,7 +8,7 @@ import { api, messageOf, requestQuery } from './api'
 import { poll } from './poll'
 import NextBranchDialog from './NextBranchDialog.vue'
 import RunLine from './RunLine.vue'
-import { isActive, loadRuns, runs } from './runs'
+import { isActive, loadRuns, nowDoing, runs, tookOf, useClock } from './runs'
 import { verdictOf } from './verdict'
 
 const props = defineProps<{ store: DiffsStore, request: RequestRef }>()
@@ -35,6 +35,16 @@ const run = computed(() => runs.value.find(entry => entry.provider === props.req
 /** Where this repository's requests into the same branch last carried on to. */
 const lastSecond = computed(() => runs.value.find(entry => entry.provider === props.request.provider && entry.repo === props.request.repo && entry.target === status.value?.target && entry.promote_to)?.promote_to ?? undefined)
 const moving = computed(() => !!run.value && isActive(run.value))
+/** Finished while they watched: show it land instead of dropping the line the moment it is done. */
+const landed = ref<string>()
+watch(run, (now, before) => {
+  if (now?.state === 'done' && before?.id === now.id && isActive(before))
+    landed.value = now.id
+})
+const shown = computed(() => moving.value || (!!run.value && run.value.id === landed.value))
+const doing = computed(() => run.value && nowDoing(run.value))
+const clock = useClock()
+const took = computed(() => run.value && tookOf((moving.value ? clock.value.getTime() : run.value.updated_at) - run.value.created_at))
 // The run knows about the merge seconds before the next poll would.
 watch(() => run.value?.state, () => void check())
 
@@ -85,12 +95,18 @@ const TONE = { good: 'bg-success', busy: 'bg-warning', bad: 'bg-error', muted: '
 <template>
   <section ref="bar" aria-label="Ship" class="fixed inset-x-0 bottom-0 z-nav border-t border-default bg-default px-4 py-3 text-sm">
     <div class="mx-auto max-w-500 flex flex-wrap items-center gap-x-6 gap-y-3">
-      <template v-if="run && moving">
-        <RunLine :run="run" class="sm:-ml-5" />
-        <p class="min-w-40 flex-1" role="status">
-          {{ run.events.at(-1)?.message }}
-        </p>
-        <UButton color="neutral" variant="outline" :disabled="busy || !!run.stop_requested" @click="stop()">
+      <template v-if="run && shown">
+        <RunLine :run="run" />
+        <div class="min-w-40 flex-1">
+          <p role="status" class="font-medium">
+            {{ doing!.text }}
+          </p>
+          <p class="text-muted">
+            <template v-if="doing!.waitingFor">Waiting for {{ doing!.waitingFor }} · </template>
+            <span class="tabular-nums">{{ took }}</span>
+          </p>
+        </div>
+        <UButton v-if="moving" color="neutral" variant="outline" :disabled="busy || !!run.stop_requested" @click="stop()">
           {{ run.stop_requested ? 'Stopping…' : 'Stop' }}
         </UButton>
       </template>

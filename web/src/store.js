@@ -34,7 +34,8 @@ export function transition(db, id, state, message, extra = {}) {
     'next_check_at', 'error', 'expected_dev_sha', 'expected_prod_sha']);
   const fields = Object.entries(extra).filter(([key]) => allowed.has(key));
   const now = Date.now();
-  const clauses = ['state=?', 'updated_at=?', ...fields.map(([key]) => `${key}=?`)];
+  // What was being checked belongs to the state it was checked in.
+  const clauses = ['checks=NULL', 'state=?', 'updated_at=?', ...fields.map(([key]) => `${key}=?`)];
   db.prepare(`UPDATE runs SET ${clauses.join(',')} WHERE id=?`)
     .run(state, now, ...fields.map(([, value]) => value), id);
   db.prepare('INSERT INTO run_events(run_id,at,state,message) VALUES(?,?,?,?)').run(id, now, state, message);

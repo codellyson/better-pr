@@ -89,7 +89,7 @@ async function managedRun(user, id) {
 function runView(run, canManage = true) {
   const events = db.prepare('SELECT at,state,message FROM run_events WHERE run_id=? ORDER BY id').all(run.id);
   const starter = db.prepare('SELECT name FROM members WHERE id=?').get(run.started_by);
-  return { ...run, canManage, events, startedByName: starter?.name || 'Former member' };
+  return { ...run, checks: JSON.parse(run.checks || '[]'), canManage, events, startedByName: starter?.name || 'Former member' };
 }
 
 async function route(req, res) {

@@ -50,6 +50,9 @@ export interface Run {
   merged_sha: string | null
   promotion_sha: string | null
   stop_requested: number
+  source: string
+  /** What the current state is waiting on, as last read from the provider. */
+  checks: { name: string, state: string, running?: boolean }[]
   started_by: string
   /** This person started it, or can merge to its repository. */
   canManage: boolean

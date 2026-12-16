@@ -268,7 +268,7 @@ export async function checks(ctx, memberId, provider, repo, sha) {
       api(ctx.db, ctx.cipher, ctx.config, memberId, provider, `/repos/${repo}/commits/${sha}/check-runs?per_page=100`),
     ]);
     const entries = [ ...(status.statuses || []).length ? [{ name: 'Commit statuses', state: status.state === 'success' ? 'passed' : status.state === 'pending' ? 'pending' : 'failed' }] : [],
-      ...(runs.check_runs || []).map(x => ({ name: x.name, state: x.status !== 'completed' ? 'pending' : x.conclusion === 'success' || x.conclusion === 'neutral' || x.conclusion === 'skipped' ? 'passed' : 'failed' })) ];
+      ...(runs.check_runs || []).map(x => ({ name: x.name, running: x.status === 'in_progress', state: x.status !== 'completed' ? 'pending' : x.conclusion === 'success' || x.conclusion === 'neutral' || x.conclusion === 'skipped' ? 'passed' : 'failed' })) ];
     return checkSummary(entries);
   }
   const rows = await api(ctx.db, ctx.cipher, ctx.config, memberId, provider, `/projects/${enc(repo)}/pipelines?sha=${sha}&per_page=20`);
@@ -276,7 +276,13 @@ export async function checks(ctx, memberId, provider, repo, sha) {
   if (!pipeline) return { state: 'missing', entries: [] };
   const state = ['success'].includes(pipeline.status) ? 'passed' : ['failed', 'canceled'].includes(pipeline.status) ? 'failed' :
     pipeline.status === 'manual' ? 'manual' : pipeline.status === 'skipped' ? 'skipped' : 'pending';
-  return { state, entries: [{ name: `Pipeline #${pipeline.id}`, state, raw: pipeline.status }] };
+  const whole = [{ name: `Pipeline #${pipeline.id}`, state, raw: pipeline.status }];
+  if (state !== 'pending') return { state, entries: whole };
+  // Only names what is still running; the pipeline itself decides, so failing to read its jobs changes nothing.
+  const jobs = await api(ctx.db, ctx.cipher, ctx.config, memberId, provider, `/projects/${enc(repo)}/pipelines/${pipeline.id}/jobs?per_page=100`).catch(() => []);
+  const entries = jobs.filter(x => x.status !== 'manual').map(x => ({ name: x.name, running: x.status === 'running',
+    state: ['success', 'skipped'].includes(x.status) || (x.status === 'failed' && x.allow_failure) ? 'passed' : ['failed', 'canceled'].includes(x.status) ? 'failed' : 'pending' }));
+  return { state, entries: entries.length ? entries : whole };
 }
 
 /** Whether checks normally run here: on a 'request' into the branch, or on a 'push' to it. Unsure means yes. */

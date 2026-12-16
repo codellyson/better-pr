@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { refFromRoute, REQUEST_PATH, routeForRequest } from '../source-routes'
 import { draftFrom } from './new-request'
-import { stationsOf } from './runs'
+import { headOf, nowDoing, stationsOf, tookOf } from './runs'
 import { session } from './session'
 import { createRequestSource, toPayload } from './source'
 import { verdictOf } from './verdict'
@@ -85,4 +85,20 @@ it('names a request after its one commit, or else its branch', () => {
   const commit = (title: string, body = '') => ({ sha: title, title, message: `${title}\n\n${body}` })
   expect(draftFrom('fix/cart', [commit('Fix totals', 'They ignored the discount.')])).toEqual({ title: 'Fix totals', description: 'They ignored the discount.' })
   expect(draftFrom('feat/cart-page_v2', [commit('One'), commit('Two')])).toEqual({ title: 'Cart page v2', description: '- One\n- Two' })
+})
+
+it('moves a run forward only, and names the check it waits for', () => {
+  const check = (name: string, state: string, running = false) => ({ name, state, running })
+  const at = (state: string, checks: Run['checks'] = [], extra = {}) => ({ state, checks, destination: 'dev', target: 'main', events: [{ at: 0, state, message: 'Waiting for PR checks' }], ...extra }) as Run
+  const some = [check('lint', 'passed'), check('docs', 'pending'), check('e2e', 'pending', true)]
+  const heads = [headOf(at('waiting_source'), 0), headOf(at('waiting_source'), 60_000), headOf(at('waiting_source', some), 60_000), headOf(at('merging_target'), 0), headOf(at('waiting_target'), 0), headOf(at('waiting_target'), 9e9), headOf(at('done'), 0)]
+  expect(heads).toEqual([...heads].sort((a, b) => a - b))
+  expect(new Set(heads).size).toBe(heads.length)
+  expect(headOf(at('waiting_source'), -5_000)).toBe(heads[0])
+
+  expect(nowDoing(at('waiting_source'))).toEqual({ text: 'Waiting for PR checks' })
+  expect(nowDoing(at('waiting_source', some))).toEqual({ text: '1 of 3 checks passed', waitingFor: 'e2e' })
+  expect(nowDoing(at('waiting_target', some)).text).toBe('In main. 1 of 3 checks passed')
+  expect(nowDoing(at('done', [], { outcome: 'live_prod', promote_to: 'release' })).text).toBe('Merged into release')
+  expect([48_000, 3_725_000].map(tookOf)).toEqual(['0:48', '1:02:05'])
 })

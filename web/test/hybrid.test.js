@@ -309,3 +309,14 @@ test('a pushed branch is offered until it has a request', async t => {
   assert.equal((await call('/api/requests', 'POST', { provider: 'gitlab', repo: 'team/app', from: 'feat/coupons', to: 'dev', title: 'Coupons' })).status, 201);
   assert.deepEqual(await pushed(), []);
 });
+
+test('a run says which check it is waiting for', async t => {
+  const { app, db, gitlab, desktop } = await setup(t);
+  const call = await desktop();
+  gitlab.state.pipelines[gitlab.state.head] = Date.now() + 60_000;
+  await call('/api/runs', 'POST', ship);
+  db.exec('UPDATE runs SET next_check_at=0'); await app.due();
+  const [run] = (await (await call('/api/runs')).json()).runs;
+  assert.equal(run.state, 'waiting_source');
+  assert.deepEqual(run.checks.map(x => [x.name, x.state]), [['lint', 'pending'], ['build', 'pending'], ['unit tests', 'pending'], ['e2e', 'pending']]);
+});

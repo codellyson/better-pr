@@ -107,6 +107,11 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
     if (api === '/projects/team%2Fapp/events') return send([['ada', 'feat/coupons'], ['ada', 'dev'], ['ada', 'fix/gone'], ['sam', 'release/1.0']].map(([author_username, ref]) => ({ author_username, push_data: { ref, ref_type: 'branch' } })));
     const branch = api.match(/^\/projects\/team%2Fapp\/repository\/branches\/([^/]+)$/);
     if (branch && state.branches[decodeURIComponent(branch[1])]) return send({ commit: { id: state.branches[decodeURIComponent(branch[1])] } });
+    const jobs = api.match(/pipelines\/(\d+)\/jobs$/);
+    if (jobs) {
+      const part = (Date.now() - Math.max(...Object.values(state.pipelines))) / pipelineMs;
+      return send([['lint', 0.2], ['build', 0.45], ['unit tests', 0.7], ['e2e', 1]].map(([name, end], i, all) => ({ name, status: part >= end ? 'success' : i && part < all[i - 1][1] ? 'created' : 'running' })));
+    }
     if (api === '/projects/team%2Fapp/pipelines') {
       if (!at.searchParams.has('sha')) return send(state.noChecks ? [] : [{ id: 1, ref: 'fix/cart' }, ...(state.requestChecksOnly ? [] : [{ id: 2, ref: target }])]);
       const started = state.noChecks || (state.requestChecksOnly && at.searchParams.get('sha') === sha('c')) ? undefined : state.pipelines[at.searchParams.get('sha')];

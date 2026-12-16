@@ -67,7 +67,7 @@ async function advance(ctx, run) {
       schedule(db, run.id, 15_000);
       return;
     }
-    const check = await checks(ctx, owner, run.provider, run.repo, run.head_sha);
+    const check = await look(ctx, run, run.head_sha);
     if (await notReady(ctx, run, item, check)) return;
     if (run.destination === 'prod') {
       const [devSHA, prodSHA] = await Promise.all([run.target, run.promote_to].map(b => branchSHA(ctx, owner, run.provider, run.repo, b)));
@@ -92,7 +92,7 @@ async function advance(ctx, run) {
   if (run.state === 'waiting_target') {
     const current = await branchSHA(ctx, owner, run.provider, run.repo, run.target);
     if (current !== run.merged_sha) return confirm(ctx, run, `${run.target} moved after the merge. Review the new branch head before continuing.`);
-    const check = await checks(ctx, owner, run.provider, run.repo, current);
+    const check = await look(ctx, run, current);
     if (['failed','manual','skipped'].includes(check.state)) return fail(ctx, run, `${run.target} checks are ${check.state}. The merge remains on ${run.target}; inspect the provider.`);
     const unchecked = check.state === 'missing';
     if (run.destination === 'dev' && unchecked) return finishUnchecked(ctx, run, run.target, 'merged_dev');
@@ -146,7 +146,7 @@ async function advance(ctx, run) {
     const prodSHA = await branchSHA(ctx, owner, run.provider, run.repo, run.promote_to);
     if (devSHA !== run.expected_dev_sha || prodSHA !== run.expected_prod_sha)
       return confirm(ctx, run, `${run.target} or ${run.promote_to} changed since you confirmed. Review it again.`);
-    const check = await checks(ctx, owner, run.provider, run.repo, promotion.headSHA);
+    const check = await look(ctx, run, promotion.headSHA);
     if (await notReady(ctx, run, promotion, check)) return;
     if (stopBeforeAction(ctx, run)) return;
     transition(db, run.id, 'merging_prod', `Checks passed. Requesting merge into ${run.promote_to}.`);
@@ -164,12 +164,19 @@ async function advance(ctx, run) {
   if (run.state === 'waiting_prod') {
     const current = await branchSHA(ctx, owner, run.provider, run.repo, run.promote_to);
     if (current !== run.promotion_sha) return confirm(ctx, run, `${run.promote_to} moved after the merge. Check its current head.`);
-    const check = await checks(ctx, owner, run.provider, run.repo, current);
+    const check = await look(ctx, run, current);
     if (['failed','manual','skipped'].includes(check.state)) return fail(ctx, run, `${run.promote_to} checks are ${check.state}. The merge remains on ${run.promote_to}; inspect the provider.`);
     if (check.state === 'missing') return finishUnchecked(ctx, run, run.promote_to, 'live_prod');
     if (check.state === 'pending') return schedule(db, run.id);
     transition(db, run.id, 'done', `${run.promote_to} checks passed. Shipping is complete.`, { outcome: 'live_prod' });
   }
+}
+
+/** Reads the checks, and keeps them with the run so people can see what it is waiting for. */
+async function look(ctx, run, sha) {
+  const check = await checks(ctx, run.started_by, run.provider, run.repo, sha);
+  ctx.db.prepare('UPDATE runs SET checks=? WHERE id=?').run(JSON.stringify(check.entries), run.id);
+  return check;
 }
 
 /** Waits, stops or says nothing stands in the way. True means: not yet. */

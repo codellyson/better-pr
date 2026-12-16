@@ -33,7 +33,7 @@ const SCHEMA = `
       expected_prod_sha TEXT, merged_sha TEXT, promotion_number INTEGER, promotion_sha TEXT,
       no_ci_since INTEGER, stop_requested INTEGER NOT NULL DEFAULT 0,
       next_check_at INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-      error TEXT, promote_to TEXT
+      error TEXT, promote_to TEXT, checks TEXT
     );
     CREATE UNIQUE INDEX IF NOT EXISTS one_active_run ON runs(provider, repo, number)
       WHERE state NOT IN ('done','failed','stopped','needs_confirmation');
@@ -64,5 +64,6 @@ export function migrate(db) {
     db.exec('ALTER TABLE runs ADD COLUMN promote_to TEXT');
     db.exec("UPDATE runs SET promote_to='prd' WHERE destination='prod'");
   }
+  if (!columns('runs').includes('checks')) db.exec('ALTER TABLE runs ADD COLUMN checks TEXT');
   if (columns('members').includes('role')) db.exec('ALTER TABLE members DROP COLUMN role');
 }
