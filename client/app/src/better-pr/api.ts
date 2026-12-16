@@ -113,6 +113,8 @@ export function requestQuery({ provider, repo, number }: { provider: string, rep
   return new URLSearchParams({ provider, repo, number: String(number) }).toString()
 }
 
+export const repoQuery = ({ provider, repo }: { provider: string, repo: string }): string => new URLSearchParams({ provider, repo }).toString()
+
 /** Tauri rejects with a plain string, everything else with an Error. */
 export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)

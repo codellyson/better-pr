@@ -64,6 +64,9 @@ const isShipping = (item: RequestItem) => runs.value.some(run => isActive(run) &
     <div class="flex items-center gap-2">
       <UInput v-model="query" type="search" icon="i-ph-magnifying-glass" placeholder="Search title, repository or author" class="flex-1" />
       <IconButton icon="i-ph-arrows-clockwise-duotone" label="Refresh" :class="loading && 'animate-spin'" @click="load()" />
+      <UButton v-if="watches.length" to="/new" icon="i-ph-plus">
+        New request
+      </UButton>
     </div>
 
     <p v-for="problem in problems" :key="problem" class="text-sm text-error" role="alert">

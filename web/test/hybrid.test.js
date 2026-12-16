@@ -251,3 +251,23 @@ test('a request into main merges there, and can carry on to any branch found by 
   assert.equal(gitlab.state.branches['release/1.0'], '9'.repeat(40));
   assert.equal(gitlab.state.branches.prd, 'e'.repeat(40));
 });
+
+test('a new request opens from one branch into another, ready to review', async t => {
+  const { gitlab, desktop } = await setup(t);
+  const call = await desktop(), where = 'provider=gitlab&repo=team%2Fapp';
+  const create = extra => call('/api/requests', 'POST', { provider: 'gitlab', repo: 'team/app', from: 'release/1.0', to: 'main', title: 'Cut 1.0', description: 'Notes', draft: true, ...extra });
+  assert.equal((await (await call(`/api/repository?${where}`)).json()).defaultBranch, 'dev');
+  const { commits } = await (await call(`/api/compare?${where}&from=release%2F1.0&to=main`)).json();
+  assert.equal(commits[0].message, 'Earlier change on dev\n\nWhy it changed.');
+  assert.equal((await create({ title: '  ' })).status, 400);
+  assert.equal((await create({ to: 'release/1.0' })).status, 400);
+  assert.equal(gitlab.state.promotion, undefined);
+  const made = await create();
+  assert.equal(made.status, 201);
+  const item = await made.json();
+  assert.deepEqual([item.number, item.source, item.target, item.title, item.draft], [13, 'release/1.0', 'main', 'Draft: Cut 1.0', true]);
+  assert.equal((await (await call(`/api/review?${where}&number=13`)).json()).description, 'Notes');
+  const again = await create();
+  assert.equal(again.status, 409);
+  assert.match((await again.json()).error, /^Another open merge request already exists/);
+});

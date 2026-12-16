@@ -1,17 +1,17 @@
 <script setup lang="ts">
-import type { BranchPreview } from './api'
-import { watchDebounced } from '@vueuse/core'
+import type { BranchPreview, Provider } from './api'
 import { ref, watch } from 'vue'
 import AppModal from '../components/AppModal.vue'
 import LoadingState from '../components/LoadingState.vue'
 import { api, messageOf } from './api'
+import BranchSelect from './BranchSelect.vue'
 
 const props = defineProps<{
   from: string
   /** Where to read what would be merged into the second branch. */
   previewPath: (to: string) => string
   /** Where to search branches. Without it, the second branch is already settled. */
-  branchesPath?: (search: string) => string
+  repository?: { provider: Provider, repo: string }
   /** The second branch, or the one to start from when there is a choice. */
   initialTo?: string
   /** Ships exactly the previewed commits; the server refuses if either branch moved since. */
@@ -45,38 +45,11 @@ async function load() {
   }
 }
 
-const branches = ref<string[]>([])
-const search = ref('')
-const searching = ref(false)
-let searched = 0
-async function findBranches() {
-  if (!props.branchesPath)
-    return
-  const turn = ++searched
-  searching.value = true
-  try {
-    const { items } = await api<{ items: string[] }>(props.branchesPath(search.value))
-    if (turn === searched)
-      branches.value = items.filter(name => name !== props.from)
-  }
-  catch (reason) {
-    if (turn === searched)
-      error.value = messageOf(reason)
-  }
-  finally {
-    if (turn === searched)
-      searching.value = false
-  }
-}
-watchDebounced(search, findBranches, { debounce: 250 })
-
 watch(open, (isOpen) => {
   if (!isOpen)
     return
   to.value = props.initialTo
-  search.value = ''
   void load()
-  void findBranches()
 }, { immediate: true })
 
 function pick(name: string) {
@@ -100,32 +73,12 @@ async function ship() {
     busy.value = false
   }
 }
-
-async function retry() {
-  await Promise.all([load(), findBranches()])
-}
 </script>
 
 <template>
-  <AppModal v-model:open="open" :title="branchesPath ? `Merge to ${from}, then another branch` : `Continue to ${to}`" body-class="flex flex-col gap-4 text-sm">
-    <UFormField v-if="branchesPath" label="Then merge into">
-      <USelectMenu
-        v-model:search-term="search"
-        :model-value="to"
-        :items="branches"
-        :loading="searching"
-        :disabled="busy"
-        ignore-filter
-        icon="i-ph-git-branch-duotone"
-        placeholder="Choose a branch"
-        :search-input="{ placeholder: 'Search branches' }"
-        class="w-full"
-        @update:model-value="pick($event)"
-      >
-        <template #empty>
-          {{ searching ? 'Searching…' : 'No branch matches.' }}
-        </template>
-      </USelectMenu>
+  <AppModal v-model:open="open" :title="repository ? `Merge to ${from}, then another branch` : `Continue to ${to}`" body-class="flex flex-col gap-4 text-sm">
+    <UFormField v-if="repository" label="Then merge into">
+      <BranchSelect :model-value="to" v-bind="repository" :exclude="from" :disabled="busy" @update:model-value="pick($event!)" />
     </UFormField>
     <p v-if="error" class="text-error" role="alert">
       {{ error }}
@@ -158,7 +111,7 @@ async function retry() {
       <UButton color="neutral" variant="outline" @click="open = false">
         Cancel
       </UButton>
-      <UButton v-if="error && !preview" color="neutral" variant="outline" @click="retry()">
+      <UButton v-if="error && !preview" color="neutral" variant="outline" @click="load()">
         Try again
       </UButton>
       <UButton v-else :loading="busy" :disabled="busy || !preview" @click="ship()">

@@ -130,6 +130,6 @@ const TONE = { good: 'bg-success', busy: 'bg-warning', bad: 'bg-error', muted: '
         </template>
       </template>
     </div>
-    <NextBranchDialog v-model:open="nextOpen" v-if="status" :from="status.target" :initial-to="lastSecond" :preview-path="to => `/api/preview?${query}&to=${encodeURIComponent(to)}`" :branches-path="search => `/api/branches?${query}&search=${encodeURIComponent(search)}`" :before-merge="store.diff!.title" :confirm="(preview, to) => ship('prod', preview, to)" />
+    <NextBranchDialog v-model:open="nextOpen" v-if="status" :from="status.target" :initial-to="lastSecond" :preview-path="to => `/api/preview?${query}&to=${encodeURIComponent(to)}`" :repository="{ provider: status.provider, repo: status.repo }" :before-merge="store.diff!.title" :confirm="(preview, to) => ship('prod', preview, to)" />
   </section>
 </template>

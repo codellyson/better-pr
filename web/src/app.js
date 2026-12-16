@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { createSession, sessionFor, createRun, transition } from './store.js';
 import { bearer, cookie, digest, randomToken, readCookie, requireSameOrigin, safeEqual, tokenCipher } from './security.js';
 import { saveAccount } from './accounts.js';
-import { accessTo, api, branchSHA, checks, compareBranches, exchangeCode, getFile, getRequest, getReview, listRepositories, listRequests, oauthURL, PROVIDER_NAME, providerUser, searchBranches } from './providers.js';
+import { accessTo, api, branchSHA, checks, compareBranches, createRequest, defaultBranch, exchangeCode, getFile, getRequest, getReview, listRepositories, listRequests, oauthURL, PROVIDER_NAME, providerUser, searchBranches } from './providers.js';
 import { makeEngine } from './engine.js';
 import { deliveryId, verifyWebhook } from './webhooks.js';
 
@@ -58,9 +58,9 @@ function requireRepo(provider, repo) {
   if (!['github','gitlab'].includes(provider) || parts.length < 2 || (provider === 'github' && parts.length > 2)
     || parts.some(part => !/^[\w.-]+$/.test(part) || /^\.+$/.test(part))) throw problem('Repository not found', 404);
 }
-function secondBranch(name, target) {
+function branchName(name, other) {
   if (typeof name !== 'string' || !name || name.startsWith('.') || name.includes('..')) throw problem('Choose a branch');
-  if (name === target) throw problem(`Choose a branch other than ${target}`);
+  if (name === other) throw problem(`Choose a branch other than ${other}`);
   return name;
 }
 function configured(provider) {
@@ -238,6 +238,16 @@ async function route(req, res) {
     }));
     return send(res, 200, { items: results.flatMap(x => x.items || []), errors: results.flatMap(x => x.error ? [x.error] : []), reconnect: lostAccounts(user), verifiedAt: Date.now() });
   }
+  if (path === '/api/requests' && req.method === 'POST') {
+    mutation(req, user);
+    const input = JSON.parse((await bodyOf(req)).toString('utf8'));
+    const { provider, repo } = input, title = String(input.title || '').trim();
+    requireRepo(provider, repo);
+    const from = branchName(input.from), to = branchName(input.to, from);
+    if (!title) throw problem('Give it a title');
+    const item = await createRequest(ctx, user.id, provider, repo, { from, to, title, description: String(input.description || ''), draft: input.draft === true });
+    return send(res, 201, item);
+  }
   if ((path === '/api/review' || path === '/api/status') && req.method === 'GET') {
     const provider = url.searchParams.get('provider'), repo = url.searchParams.get('repo'), number = Number(url.searchParams.get('number'));
     requireRepo(provider, repo);
@@ -253,6 +263,17 @@ async function route(req, res) {
     if (!file || file.split('/').some(part => part === '..' || part === '.') || !/^[0-9a-f]{40,64}$/.test(ref)) throw problem('Invalid file');
     return send(res, 200, { content: await getFile(ctx, user.id, provider, repo, file, ref) });
   }
+  if (path === '/api/repository' && req.method === 'GET') {
+    const provider = url.searchParams.get('provider'), repo = url.searchParams.get('repo');
+    requireRepo(provider, repo);
+    return send(res, 200, { defaultBranch: await defaultBranch(ctx, user.id, provider, repo) });
+  }
+  if (path === '/api/compare' && req.method === 'GET') {
+    const provider = url.searchParams.get('provider'), repo = url.searchParams.get('repo');
+    requireRepo(provider, repo);
+    const from = branchName(url.searchParams.get('from')), to = branchName(url.searchParams.get('to'), from);
+    return send(res, 200, await compareBranches(ctx, user.id, provider, repo, to, from));
+  }
   if (path === '/api/branches' && req.method === 'GET') {
     const provider = url.searchParams.get('provider'), repo = url.searchParams.get('repo');
     requireRepo(provider, repo);
@@ -262,7 +283,7 @@ async function route(req, res) {
     const provider = url.searchParams.get('provider'), repo = url.searchParams.get('repo'), number = Number(url.searchParams.get('number'));
     requireRepo(provider, repo);
     const item = await getRequest(ctx, user.id, provider, repo, number);
-    const to = secondBranch(url.searchParams.get('to'), item.target);
+    const to = branchName(url.searchParams.get('to'), item.target);
     const [devSHA, prodSHA] = await Promise.all([item.target, to].map(b => branchSHA(ctx, user.id, provider, repo, b)));
     const comparison = await compareBranches(ctx, user.id, provider, repo, to, item.target);
     return send(res, 200, { devSHA, prodSHA, ridingCommits: comparison.commits, aheadBy: comparison.aheadBy, verifiedAt: Date.now() });
@@ -301,7 +322,7 @@ async function route(req, res) {
     let devSHA = null, prodSHA = null, promoteTo = null;
     if (input.destination === 'prod') {
       if (input.confirmProduction !== true) throw problem('Review what would be merged before shipping', 409);
-      promoteTo = secondBranch(input.promoteTo, item.target);
+      promoteTo = branchName(input.promoteTo, item.target);
       [devSHA, prodSHA] = await Promise.all([item.target, promoteTo].map(b => branchSHA(ctx, user.id, provider, repo, b)));
       if (input.devSHA !== devSHA || input.prodSHA !== prodSHA) throw problem('The branches changed since you reviewed this. Review it again.', 409);
     }

@@ -64,6 +64,12 @@ async function refreshNow(identity, db, cipher, config) {
       data.expires_in ? Date.now() + data.expires_in * 1000 : null, provider, identity.provider_id);
 }
 
+// GitHub keeps the useful part under `errors` ("Validation Failed" is the message); GitLab may send a list.
+function reasonIn(value) {
+  const details = Array.isArray(value?.errors) ? value.errors.map(x => x?.message).filter(Boolean) : [];
+  return details.join(' ') || [value?.message].flat().filter(x => typeof x === 'string').join(' ') || value?.error;
+}
+
 export async function api(...args) { return (await call(...args)).value; }
 
 async function call(db, cipher, config, memberId, provider, path, options = {}) {
@@ -91,7 +97,7 @@ async function call(db, cipher, config, memberId, provider, path, options = {}) 
   }
   if (res.status === 204) return { value: null, headers: res.headers };
   const value = await res.json().catch(() => null);
-  if (!res.ok) throw new ProviderError(value?.message || value?.error || `${provider} returned ${res.status}`, res.status);
+  if (!res.ok) throw new ProviderError(reasonIn(value) || `${provider} returned ${res.status}`, res.status);
   return { value, headers: res.headers };
 }
 
@@ -253,28 +259,33 @@ export async function branchSHA(ctx, memberId, provider, repo, branch) {
   return row.commit.sha || row.commit.id;
 }
 
-/** Branches whose name contains the search, as many as a menu can show. */
+/** Branches whose name contains the search, the latest work first, as many as a menu can show. */
 export async function searchBranches(ctx, memberId, provider, repo, search) {
   if (provider === 'gitlab') {
-    const rows = await api(ctx.db, ctx.cipher, ctx.config, memberId, provider, `/projects/${enc(repo)}/repository/branches?search=${enc(search)}&per_page=50`);
+    const rows = await api(ctx.db, ctx.cipher, ctx.config, memberId, provider, `/projects/${enc(repo)}/repository/branches?search=${enc(search)}&sort=updated_desc&per_page=50`);
     return rows.map(x => x.name);
   }
   // GitHub's REST API can only match the start of a branch name.
   const [owner, name] = repo.split('/');
   const { data } = await api(ctx.db, ctx.cipher, ctx.config, memberId, provider, '/graphql', { method: 'POST', body: JSON.stringify({
-    query: 'query($owner:String!,$name:String!,$search:String!){repository(owner:$owner,name:$name){refs(refPrefix:"refs/heads/",query:$search,first:50){nodes{name}}}}',
+    query: 'query($owner:String!,$name:String!,$search:String!){repository(owner:$owner,name:$name){refs(refPrefix:"refs/heads/",query:$search,first:100){nodes{name target{... on Commit{committedDate}}}}}}',
     variables: { owner, name, search } }) });
   if (!data?.repository) throw new ProviderError('GitHub could not list the branches of this repository.', 404);
-  return data.repository.refs.nodes.map(x => x.name);
+  // shortcut: GitHub cannot sort branches by date, so only the first 100 matches are. Searching narrows a larger repository.
+  return data.repository.refs.nodes.sort((a, b) => b.target.committedDate.localeCompare(a.target.committedDate)).map(x => x.name);
+}
+
+export async function defaultBranch(ctx, memberId, provider, repo) {
+  return (await api(ctx.db, ctx.cipher, ctx.config, memberId, provider, provider === 'github' ? `/repos/${repo}` : `/projects/${enc(repo)}`)).default_branch;
 }
 
 export async function compareBranches(ctx, memberId, provider, repo, base, head) {
   if (provider === 'github') {
     const row = await api(ctx.db, ctx.cipher, ctx.config, memberId, provider, `/repos/${repo}/compare/${enc(base)}...${enc(head)}`);
-    return { commits: (row.commits || []).map(x => ({ sha: x.sha, title: x.commit.message.split('\n')[0] })), aheadBy: row.ahead_by };
+    return { commits: (row.commits || []).map(x => ({ sha: x.sha, title: x.commit.message.split('\n')[0], message: x.commit.message })), aheadBy: row.ahead_by };
   }
   const row = await api(ctx.db, ctx.cipher, ctx.config, memberId, provider, `/projects/${enc(repo)}/repository/compare?from=${enc(base)}&to=${enc(head)}`);
-  return { commits: (row.commits || []).map(x => ({ sha: x.id, title: x.title })), aheadBy: (row.commits || []).length };
+  return { commits: (row.commits || []).map(x => ({ sha: x.id, title: x.title, message: x.message })), aheadBy: (row.commits || []).length };
 }
 
 export async function mergeRequest(ctx, memberId, item, sha) {
@@ -297,10 +308,14 @@ export async function findPromotion(ctx, memberId, run) {
 }
 
 export async function createPromotion(ctx, memberId, run) {
-  const { provider, repo, target: from, promote_to: to } = run;
-  const title = `Merge ${from} into ${to} [better-pr ${run.id}]`, text = 'Started from better-pr.';
-  const body = provider === 'github' ? { title, head: from, base: to, body: text }
-    : { title, source_branch: from, target_branch: to, description: text };
+  return createRequest(ctx, memberId, run.provider, run.repo, { from: run.target, to: run.promote_to,
+    title: `Merge ${run.target} into ${run.promote_to} [better-pr ${run.id}]`, description: 'Started from better-pr.' });
+}
+
+export async function createRequest(ctx, memberId, provider, repo, { from, to, title, description, draft = false }) {
+  // GitLab has no draft field: the title says it.
+  const body = provider === 'github' ? { title, head: from, base: to, body: description, draft }
+    : { title: draft ? `Draft: ${title}` : title, source_branch: from, target_branch: to, description };
   const path = provider === 'github' ? `/repos/${repo}/pulls` : `/projects/${enc(repo)}/merge_requests`;
   return normalize(provider, repo, await api(ctx.db, ctx.cipher, ctx.config, memberId, provider, path, { method: 'POST', body: JSON.stringify(body) }));
 }

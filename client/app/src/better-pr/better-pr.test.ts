@@ -3,6 +3,7 @@ import type { ReviewResponse } from './source'
 import { describe, expect, it } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { refFromRoute, REQUEST_PATH, routeForRequest } from '../source-routes'
+import { draftFrom } from './new-request'
 import { stationsOf } from './runs'
 import { session } from './session'
 import { createRequestSource, toPayload } from './source'
@@ -75,4 +76,10 @@ it('shows a failed run stopped where it was, not back at the start', () => {
   const run = { state: 'failed', destination: 'dev', target: 'dev', events: ['waiting_source', 'merging_target', 'waiting_target', 'failed'].map(state => ({ at: 0, state, message: '' })) } as Run
   expect(stationsOf(run).map(station => station.state)).toEqual(['passed', 'passed', 'stopped'])
   expect(stationsOf({ ...run, destination: 'prod', target: 'main', promote_to: 'release' }).map(station => station.label)).toEqual(['Checks', 'main', 'main checks', 'release', 'release checks'])
+})
+
+it('names a request after its one commit, or else its branch', () => {
+  const commit = (title: string, body = '') => ({ sha: title, title, message: `${title}\n\n${body}` })
+  expect(draftFrom('fix/cart', [commit('Fix totals', 'They ignored the discount.')])).toEqual({ title: 'Fix totals', description: 'They ignored the discount.' })
+  expect(draftFrom('feat/cart-page_v2', [commit('One'), commit('Two')])).toEqual({ title: 'Cart page v2', description: '- One\n- Two' })
 })

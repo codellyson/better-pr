@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { listRepositories, searchBranches } from '../src/providers.js';
+import { createRequest, listRepositories, searchBranches } from '../src/providers.js';
 
 test('GitHub repository listing pages through all accessible results', async () => {
   const originalFetch = globalThis.fetch;
@@ -34,16 +34,29 @@ test('GitHub repository listing pages through all accessible results', async () 
   }
 });
 
-test('GitHub branch search matches anywhere in the name', async () => {
+test('GitHub branch search lists the latest work first', async () => {
   const ctx = { db: { prepare: () => ({ get: () => ({ access_token: 'encrypted', expires_at: null }) }) },
     cipher: { decrypt: () => 'token' }, config: { github: {}, gitlab: {} } };
   const original = globalThis.fetch;
-  let repository = { refs: { nodes: [{ name: 'release/1.0' }] } }, sent;
+  let repository = { refs: { nodes: [{ name: 'old/1.0', target: { committedDate: '2025-01-01T00:00:00Z' } }, { name: 'release/1.0', target: { committedDate: '2026-01-01T00:00:00Z' } }] } }, sent;
   globalThis.fetch = async (url, options) => { assert.equal(url, 'https://api.github.com/graphql'); sent = JSON.parse(options.body).variables; return new Response(JSON.stringify({ data: { repository } })); };
   try {
-    assert.deepEqual(await searchBranches(ctx, 'person', 'github', 'team/app', '1.0'), ['release/1.0']);
+    assert.deepEqual(await searchBranches(ctx, 'person', 'github', 'team/app', '1.0'), ['release/1.0', 'old/1.0']);
     assert.deepEqual(sent, { owner: 'team', name: 'app', search: '1.0' });
     repository = null;
     await assert.rejects(searchBranches(ctx, 'person', 'github', 'team/app', ''), { status: 404 });
+  } finally { globalThis.fetch = original; }
+});
+
+test('a refused GitHub pull request says why, not just that it failed', async () => {
+  const ctx = { db: { prepare: () => ({ get: () => ({ access_token: 'encrypted', expires_at: null }) }) },
+    cipher: { decrypt: () => 'token' }, config: { github: {}, gitlab: {} } };
+  const original = globalThis.fetch;
+  let sent;
+  globalThis.fetch = async (url, options) => { sent = JSON.parse(options.body); return new Response(JSON.stringify({ message: 'Validation Failed', errors: [{ message: 'A pull request already exists for team:fix.' }] }), { status: 422 }); };
+  try {
+    await assert.rejects(createRequest(ctx, 'person', 'github', 'team/app', { from: 'fix', to: 'main', title: 'Fix', description: 'Why', draft: true }),
+      { message: 'A pull request already exists for team:fix.' });
+    assert.deepEqual(sent, { title: 'Fix', head: 'fix', base: 'main', body: 'Why', draft: true });
   } finally { globalThis.fetch = original; }
 });

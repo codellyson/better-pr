@@ -37,7 +37,7 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
     merge_commit_sha: state.merged ? sha('c') : null, squash_commit_sha: null });
 
   // The request better-pr opens from the target into a second branch.
-  const promotionRow = () => ({ ...row(), iid: 13, title: state.promotion.title, web_url: `${url}/team/app/-/merge_requests/13`, source_branch: state.promotion.from, target_branch: state.promotion.to,
+  const promotionRow = () => ({ ...row(), iid: 13, title: state.promotion.title, description: state.promotion.description, draft: state.promotion.title.startsWith('Draft: '), web_url: `${url}/team/app/-/merge_requests/13`, source_branch: state.promotion.from, target_branch: state.promotion.to,
     sha: state.branches[state.promotion.from], state: state.promotion.merged ? 'merged' : 'opened', detailed_merge_status: state.promotion.merged ? 'not_open' : 'mergeable',
     merge_commit_sha: state.promotion.merged ? sha('9') : null });
 
@@ -83,8 +83,8 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
     if (api === '/user') return send(me);
     if (path.includes('team%2Fapp') && !me.access) return send({ message: '404 Project Not Found' }, 404);
     if (api === '/projects') return send(!me.access ? [] : [{ path_with_namespace: 'team/app', visibility: 'private', last_activity_at: '2026-12-16T09:00:00Z' }]);
-    if (api === '/projects/team%2Fapp') return send({ id: 1, permissions: { project_access: null, group_access: { access_level: me.access } } });
-    if (api === mr && req.method === 'POST') { const input = JSON.parse(body); state.promotion = { title: input.title, from: input.source_branch, to: input.target_branch, merged: false }; return send(promotionRow(), 201); }
+    if (api === '/projects/team%2Fapp') return send({ id: 1, default_branch: target, permissions: { project_access: null, group_access: { access_level: me.access } } });
+    if (api === mr && req.method === 'POST') { const input = JSON.parse(body); if (state.promotion && !state.promotion.merged) return send({ message: ['Another open merge request already exists for this source branch: !13'] }, 409); state.promotion = { title: input.title, from: input.source_branch, to: input.target_branch, description: input.description, merged: false }; return send(promotionRow(), 201); }
     if (api === mr) return send([row(), ...(state.promotion ? [promotionRow()] : [])].filter(r => r.state === 'opened'));
     if (api === `${mr}/13` && state.promotion) return send(promotionRow());
     if (api === `${mr}/13/merge` && req.method === 'PUT' && state.promotion) {
@@ -93,6 +93,8 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
       return send(promotionRow());
     }
     if (api === `${mr}/12`) return send(row());
+    if (api === `${mr}/13/diffs`) return paged(state.files);
+    if (api === `${mr}/13/commits`) return paged([{ id: state.branches[state.promotion.from], title: state.promotion.title, message: state.promotion.title, author_name: 'Ada', created_at: '2026-12-15T09:00:00Z' }]);
     if (api === `${mr}/12/diffs`) return paged(state.files);
     if (api === `${mr}/12/commits`) return paged(request.commits || [{ id: state.head, title: 'Fix totals', message: 'Fix totals\n', author_name: 'Ada', created_at: '2026-12-15T09:00:00Z' }]);
     if (api === `${mr}/12/merge` && req.method === 'PUT') {
@@ -107,7 +109,7 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
       const started = state.pipelines[at.searchParams.get('sha')];
       return send(started === undefined ? [] : [{ id: 900, status: Date.now() - started >= pipelineMs ? 'success' : 'running' }]);
     }
-    if (api === '/projects/team%2Fapp/repository/compare') return send({ commits: [{ id: sha('f'), title: `Earlier change on ${target}` }] });
+    if (api === '/projects/team%2Fapp/repository/compare') return send({ commits: [{ id: sha('f'), title: `Earlier change on ${target}`, message: `Earlier change on ${target}\n\nWhy it changed.` }] });
     if (api.startsWith('/projects/team%2Fapp/repository/files/')) return send({ encoding: 'base64', content: Buffer.from('{}\n').toString('base64') });
     send({ message: '404 Not found' }, 404);
   });
