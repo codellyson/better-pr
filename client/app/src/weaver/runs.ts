@@ -1,6 +1,7 @@
 import type { Run } from './api'
 import { shallowRef } from 'vue'
 import { api, messageOf } from './api'
+import { poll } from './poll'
 
 export const runs = shallowRef<Run[]>([])
 export const runsError = shallowRef<string>()
@@ -20,19 +21,7 @@ export async function loadRuns(): Promise<void> {
 
 /** Keeps `runs` fresh: closely while something is moving, loosely otherwise. Returns a stop function. */
 export function watchRuns(): () => void {
-  let timer: ReturnType<typeof setTimeout>
-  let stopped = false
-  async function tick() {
-    if (!document.hidden)
-      await loadRuns()
-    if (!stopped)
-      timer = setTimeout(tick, runs.value.some(isActive) ? 4_000 : 15_000)
-  }
-  void tick()
-  return () => {
-    stopped = true
-    clearTimeout(timer)
-  }
+  return poll(loadRuns, () => runs.value.some(isActive) ? 4_000 : 15_000).stop
 }
 
 export interface Station { label: string, state: 'passed' | 'current' | 'stopped' | 'ahead' }

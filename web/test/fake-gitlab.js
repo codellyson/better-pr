@@ -23,6 +23,11 @@ export async function startFakeGitLab({ port = 0, user = { id: 7, username: 'ada
     state: state.merged ? 'merged' : 'opened', detailed_merge_status: state.merged ? 'not_open' : state.mergeStatus,
     merge_commit_sha: state.merged ? sha('c') : null, squash_commit_sha: null });
 
+  // The dev -> prd request Weaver opens for a production run.
+  const promotionRow = () => ({ ...row(), iid: 13, title: state.promotion.title, web_url: `${url}/team/app/-/merge_requests/13`, source_branch: 'dev', target_branch: 'prd',
+    sha: state.branches.dev, state: state.promotion.merged ? 'merged' : 'opened', detailed_merge_status: state.promotion.merged ? 'not_open' : 'mergeable',
+    merge_commit_sha: state.promotion.merged ? sha('9') : null });
+
   const server = createServer(async (req, res) => {
     const at = new URL(req.url, 'http://localhost'), path = at.pathname;
     let body = ''; for await (const part of req) body += part;
@@ -45,7 +50,14 @@ export async function startFakeGitLab({ port = 0, user = { id: 7, username: 'ada
     if (api === '/user') return send(user);
     if (api === '/projects') return send([{ path_with_namespace: 'team/app', visibility: 'private', last_activity_at: '2026-12-16T09:00:00Z' }]);
     if (api === '/projects/team%2Fapp') return send({ id: 1 });
-    if (api === mr) return send(state.merged ? [] : [row()]);
+    if (api === mr && req.method === 'POST') { state.promotion = { title: JSON.parse(body).title, merged: false }; return send(promotionRow(), 201); }
+    if (api === mr) return send([row(), ...(state.promotion ? [promotionRow()] : [])].filter(r => r.state === 'opened'));
+    if (api === `${mr}/13` && state.promotion) return send(promotionRow());
+    if (api === `${mr}/13/merge` && req.method === 'PUT' && state.promotion) {
+      if (JSON.parse(body).sha !== state.branches.dev) return send({ message: 'SHA does not match HEAD of source branch' }, 409);
+      state.promotion.merged = true; state.branches.prd = sha('9'); state.pipelines[sha('9')] = Date.now();
+      return send(promotionRow());
+    }
     if (api === `${mr}/12`) return send(row());
     if (api === `${mr}/12/diffs`) return paged(state.files);
     if (api === `${mr}/12/commits`) return paged(request.commits || [{ id: state.head, title: 'Fix totals', message: 'Fix totals\n', author_name: 'Ada', created_at: '2026-12-15T09:00:00Z' }]);

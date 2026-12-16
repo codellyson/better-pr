@@ -16,7 +16,9 @@ Use Node 22.13 or newer. Run `npm install` first.
 
 `npm test` runs the server tests. `/health` reports process health. The SQLite database is stored at `DB_PATH` with WAL enabled; back up the database and its WAL file together or use SQLite's online backup facility.
 
-The UI lives in `web/ui/` (Vite + Vue) and builds into `web/dist/`. `npm run dev:ui` proxies `/api` and `/auth` to `http://127.0.0.1:3334`; set `PORT=3334` for the server during UI development.
+The UI lives in [`../client/`](../client/) and is shared with the desktop app. Run `pnpm install` there once, then `npm run build:ui` from `web/`; the server serves `client/app/dist`. `npm run dev:ui` proxies `/api` and `/auth` to `http://127.0.0.1:3334`; set `PORT=3334` for the server during UI development.
+
+To try everything without real accounts, run `npm run demo` and open `http://localhost:3340` with the bootstrap code `demo-workspace-code`. It signs in to a pretend GitLab, and nothing is kept when it stops.
 
 ## Cloudflare deployment
 
@@ -37,8 +39,9 @@ Merges use the OAuth identity of the person who starts a run. If that authorizat
 
 ## First-release limits
 
-- GitHub.com and GitLab.com only; the branch route is `feature → dev → prd`.
+- GitHub.com, and GitLab.com or the one GitLab in `GITLAB_URL`; the branch route is `feature → dev → prd`.
 - Existing requests can be reviewed and shipped. Creating requests and a precreation diff preview are follow-up work.
-- Request file and commit lists read the first 100 items returned by the provider. Large requests should be inspected on the provider.
+- A change the provider leaves out for size is marked as too large; open it on the provider.
+- Comments, approvals and summaries are not in the review screen yet.
 - The interface polls while open; the server worker continues while browsers are closed. Browser notifications and external alerts are not part of this first release.
 - Production promotion is blocked when `dev` or `prd` moves after confirmation. The user must review a new preview and start a new run.

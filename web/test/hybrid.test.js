@@ -116,3 +116,17 @@ test('a request whose pipeline is still running waits instead of failing', async
   for (let i = 0; i < 3; i++) { db.exec('UPDATE runs SET next_check_at=0'); await app.due(); }
   assert.equal(db.prepare('SELECT state FROM runs').get().state, 'done');
 });
+
+test('dev, then production ships the confirmed snapshot', async t => {
+  const { app, db, gitlab, webSignIn, desktop } = await setup(t);
+  await webSignIn();
+  const call = await desktop();
+  const { devSHA, prodSHA } = await (await call(`/api/preview?${request}`)).json();
+  const ship = { provider: 'gitlab', repo: 'team/app', number: 12, destination: 'prod', devSHA, prodSHA };
+  assert.equal((await call('/api/runs', 'POST', ship)).ok, false, 'production needs an explicit confirmation');
+  assert.equal((await call('/api/runs', 'POST', { ...ship, confirmProduction: true })).status, 201);
+  for (let i = 0; i < 8; i++) { db.exec('UPDATE runs SET next_check_at=0'); await app.due(); }
+  const run = db.prepare('SELECT state, error FROM runs').get();
+  assert.equal(run.state, 'done', run.error);
+  assert.equal(gitlab.state.branches.prd, '9'.repeat(40));
+});

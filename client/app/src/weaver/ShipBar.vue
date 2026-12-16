@@ -6,6 +6,7 @@ import ActionButton from '@antfu/design/components/Action/ActionButton.vue'
 import { useElementSize } from '@vueuse/core'
 import { computed, onScopeDispose, ref, useTemplateRef, watch, watchEffect } from 'vue'
 import { api, messageOf, requestQuery } from './api'
+import { poll } from './poll'
 import ProductionDialog from './ProductionDialog.vue'
 import RunLine from './RunLine.vue'
 import { isActive, loadRuns, runs } from './runs'
@@ -19,33 +20,22 @@ const error = ref('')
 const busy = ref(false)
 const productionOpen = ref(false)
 
-let timer: ReturnType<typeof setTimeout>
-let disposed = false
-async function poll() {
-  clearTimeout(timer)
-  if (!document.hidden) {
-    try {
-      status.value = await api<RequestStatus>(`/api/status?${query}`)
-      error.value = ''
-    }
-    catch (reason) {
-      error.value = messageOf(reason)
-    }
+const { now: check, stop: stopChecking } = poll(async () => {
+  try {
+    status.value = await api<RequestStatus>(`/api/status?${query}`)
+    error.value = ''
   }
-  if (!disposed && !status.value?.merged)
-    timer = setTimeout(poll, 20_000)
-}
-void poll()
-onScopeDispose(() => {
-  disposed = true
-  clearTimeout(timer)
-})
+  catch (reason) {
+    error.value = messageOf(reason)
+  }
+}, () => status.value?.merged ? undefined : 20_000)
+onScopeDispose(stopChecking)
 
 const verdict = computed(() => status.value && verdictOf(status.value))
 const run = computed(() => runs.value.find(entry => entry.provider === props.request.provider && entry.repo === props.request.repo && String(entry.number) === props.request.number))
 const moving = computed(() => !!run.value && isActive(run.value))
 // The run knows about the merge seconds before the next poll would.
-watch(() => run.value?.state, () => void poll())
+watch(() => run.value?.state, () => void check())
 
 /** What is on screen is no longer what would merge. */
 const outdated = computed(() => !!status.value && !status.value.merged && status.value.headSHA !== props.store.diff?.head?.sha)
@@ -70,7 +60,7 @@ async function act(task: () => Promise<unknown>) {
   }
   catch (reason) {
     const message = messageOf(reason)
-    await poll()
+    await check()
     error.value = message
   }
   finally {
@@ -95,7 +85,7 @@ const TONE = { good: 'bg-success-500', busy: 'bg-warning-500', bad: 'bg-error-50
   <section ref="bar" aria-label="Ship" class="fixed inset-x-0 bottom-0 z-nav border-t border-base bg-base px-4 py-3 text-sm">
     <div class="mxa max-w-500 flex flex-wrap items-center gap-x-6 gap-y-3">
       <template v-if="run && moving">
-        <RunLine :run="run" class="-ml-5" />
+        <RunLine :run="run" class="sm:-ml-5" />
         <p class="min-w-40 flex-1" role="status">
           {{ run.events.at(-1)?.message }}
         </p>
@@ -115,8 +105,11 @@ const TONE = { good: 'bg-success-500', busy: 'bg-warning-500', bad: 'bg-error-50
           <p v-else-if="!error" class="color-muted">
             Checking if this can merge…
           </p>
-          <p v-if="run?.error && !status?.merged" class="mt-1 color-muted">
-            Last run stopped: {{ run.error }}
+          <p v-if="run?.error && run.state !== 'done'" class="mt-1 color-muted">
+            {{ run.destination === 'prod' && status?.merged ? 'Not in production' : 'Last run stopped' }}: {{ run.error }}
+            <RouterLink v-if="status?.merged" to="/activity" class="color-base underline underline-offset-2">
+              Open activity
+            </RouterLink>
           </p>
           <p v-if="error" class="mt-1 color-error-500" role="alert">
             {{ error }}

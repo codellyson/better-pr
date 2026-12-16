@@ -16,8 +16,8 @@ const SPOKEN = { passed: 'done', current: 'in progress', stopped: 'stopped here'
 </script>
 
 <template>
-  <ol class="flex items-start" aria-label="Progress">
-    <li v-for="(station, i) in stations" :key="station.label" class="relative w-22 flex flex-col items-center gap-1.5">
+  <ol class="w-full flex items-start sm:w-auto" aria-label="Progress">
+    <li v-for="(station, i) in stations" :key="station.label" class="relative min-w-0 flex flex-1 flex-col items-center gap-1.5 sm:w-22 sm:flex-none">
       <span v-if="i" class="absolute right-1/2 top-[5px] h-0.5 w-full" :class="station.state === 'ahead' ? 'bg-gray/25' : 'bg-primary-500'" aria-hidden="true" />
       <span class="relative h-3 w-3 border-2 rounded-full" :class="DOT[station.state]" aria-hidden="true" />
       <span class="text-center text-xs leading-tight" :class="station.state === 'ahead' ? 'color-muted' : station.state === 'stopped' ? 'color-error-500' : ''">

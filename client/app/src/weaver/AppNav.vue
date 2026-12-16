@@ -12,10 +12,10 @@ const links = [
 </script>
 
 <template>
-  <header class="sticky top-0 z-nav border-b border-base bg-base px-4">
-    <div class="mxa h-12 max-w-5xl w-full flex items-center gap-4">
+  <header class="sticky top-0 z-nav border-b border-base bg-base px-2 sm:px-4">
+    <div class="mxa h-12 max-w-5xl w-full flex items-center gap-2 sm:gap-4">
       <span class="font-semibold">Weaver</span>
-      <nav class="flex flex-1 items-center gap-1 text-sm" aria-label="Main">
+      <nav class="flex flex-1 items-center text-sm sm:gap-1" aria-label="Main">
         <RouterLink
           v-for="link in links" :key="link.to" :to="link.to"
           class="flex items-center gap-1.5 rounded-md px-2 py-1 color-muted hover:bg-hover hover:color-base"
