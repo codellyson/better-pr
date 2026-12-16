@@ -2,8 +2,6 @@
 
 Weaver web is an invite-only team workspace for reviewing GitHub pull requests and GitLab merge requests, shipping requests into `dev`, optionally promoting `dev` into `prd`, and tracking durable runs. It is the first implementation of [the migration plan](../WEB_APP_PLAN.md). The macOS app remains available.
 
-The folktales site that previously lived in this folder now lives in [`../tales/`](../tales/).
-
 ## Run locally
 
 Use Node 22.13 or newer. Run `npm install` first.
