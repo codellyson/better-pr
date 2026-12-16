@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DiffCredit from '../../better-pr/DiffCredit.vue'
 import AppModal from '../AppModal.vue'
 import AutoFetchFullFileSettingsSection from './AutoFetchFullFileSettingsSection.vue'
 import AutoRefreshSettingsSection from './AutoRefreshSettingsSection.vue'
@@ -29,5 +30,6 @@ defineEmits<{
     <AutoRefreshSettingsSection />
     <NavigationSettingsSection />
     <AutoFetchFullFileSettingsSection />
+    <DiffCredit />
   </AppModal>
 </template>
