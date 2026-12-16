@@ -45,3 +45,8 @@ export function requireSameOrigin(req, baseURL) {
   const origin = req.headers.origin;
   if (!origin || origin !== new URL(baseURL).origin) throw Object.assign(new Error('Request origin does not match Weaver'), { status: 403 });
 }
+
+// The desktop app has no cookies: it sends its session as a bearer token, which a browser never attaches by itself.
+export function bearer(req) {
+  return (req.headers.authorization || '').match(/^Bearer ([\w-]+)$/)?.[1] || null;
+}

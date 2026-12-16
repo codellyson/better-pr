@@ -1,0 +1,69 @@
+{
+  "diff": {
+    "ref": {
+      "kind": "github-pr",
+      "owner": "antfu",
+      "repo": "diffs",
+      "number": "1"
+    },
+    "title": "Example pull request",
+    "label": "#1",
+    "description": "An example description for Storybook fixtures.",
+    "url": "https://github.com/antfu/diffs/pull/1",
+    "base": {
+      "sha": "base0000",
+      "ref": "main"
+    },
+    "head": {
+      "sha": "head0000",
+      "ref": "feature/example"
+    },
+    "createdAt": "2026-09-16T00:00:00.000Z",
+    "updatedAt": "2026-09-16T00:00:00.000Z",
+    "author": {
+      "name": "antfu"
+    },
+    "pullRequest": {},
+    "files": [
+      {
+        "path": "src/index.ts",
+        "status": "modified",
+        "additions": 3,
+        "deletions": 1,
+        "isBinary": false,
+        "sha": "aaa111",
+        "hunks": [
+          {
+            "header": "@@ -1,3 +1,5 @@",
+            "oldStart": 1,
+            "oldLines": 3,
+            "newStart": 1,
+            "newLines": 5,
+            "patch": " export function foo() {\n-  return 1\n+  return 2\n+  // added\n }"
+          }
+        ]
+      }
+    ]
+  },
+  "grouped": {
+    "source": "rule-based",
+    "groups": [
+      {
+        "key": "code",
+        "label": "code",
+        "category": "core",
+        "filePaths": [
+          "src/index.ts"
+        ]
+      },
+      {
+        "key": "docs",
+        "label": "docs",
+        "category": "docs",
+        "filePaths": []
+      }
+    ],
+    "generatedAt": "2026-09-16T00:00:00.000Z",
+    "schemaVersion": 1
+  }
+}

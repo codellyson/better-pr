@@ -17,6 +17,10 @@ export const SCHEMA = `
       state_hash TEXT PRIMARY KEY, nonce_hash TEXT NOT NULL, provider TEXT NOT NULL,
       member_id TEXT, invite_hash TEXT, verifier TEXT, expires_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS desktop_logins (
+      state_hash TEXT PRIMARY KEY, challenge TEXT NOT NULL, code_hash TEXT UNIQUE,
+      member_id TEXT REFERENCES members(id), expires_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS invites (
       token_hash TEXT PRIMARY KEY, created_by TEXT NOT NULL REFERENCES members(id),
       used_by TEXT REFERENCES members(id), expires_at INTEGER NOT NULL

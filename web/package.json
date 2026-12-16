@@ -6,14 +6,15 @@
     "node": ">=22.13.0"
   },
   "scripts": {
-    "build:ui": "npm --prefix ui run build",
+    "build:ui": "pnpm --dir ../client build",
     "build": "npm run build:ui && node cloudflare/generate-assets.mjs && cf build",
     "deploy": "npm run build:ui && node cloudflare/generate-assets.mjs && cf deploy",
-    "dev:ui": "npm --prefix ui run dev",
+    "dev:ui": "pnpm --dir ../client dev",
     "secrets:gitlab": "node scripts/upload-oauth-secrets.mjs gitlab",
     "secrets:github": "node scripts/upload-oauth-secrets.mjs github",
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
+    "demo": "node scripts/demo.mjs",
     "test": "node --test test/*.test.js"
   },
   "devDependencies": {

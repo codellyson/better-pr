@@ -1,0 +1,125 @@
+{
+  "diff": {
+    "ref": {
+      "kind": "github-pr",
+      "owner": "antfu",
+      "repo": "diffs",
+      "number": "1"
+    },
+    "title": "Example pull request",
+    "label": "#1",
+    "description": "An example description for Storybook fixtures.",
+    "url": "https://github.com/antfu/diffs/pull/1",
+    "base": {
+      "sha": "base0000",
+      "ref": "main"
+    },
+    "head": {
+      "sha": "head0000",
+      "ref": "feature/example"
+    },
+    "createdAt": "2026-09-16T00:00:00.000Z",
+    "updatedAt": "2026-09-16T00:00:00.000Z",
+    "author": {
+      "name": "antfu"
+    },
+    "pullRequest": {},
+    "files": [
+      {
+        "path": "docs/featureA/intro.md",
+        "status": "added",
+        "additions": 20,
+        "deletions": 0,
+        "isBinary": false,
+        "sha": "doc0001",
+        "hunks": [
+          {
+            "header": "@@ -0,0 +1,3 @@",
+            "oldStart": 0,
+            "oldLines": 0,
+            "newStart": 1,
+            "newLines": 3,
+            "patch": "+# Feature A\n+\n+Intro text."
+          }
+        ]
+      },
+      {
+        "path": "docs/featureB/intro.md",
+        "status": "added",
+        "additions": 15,
+        "deletions": 0,
+        "isBinary": false,
+        "sha": "doc0002",
+        "hunks": [
+          {
+            "header": "@@ -0,0 +1,3 @@",
+            "oldStart": 0,
+            "oldLines": 0,
+            "newStart": 1,
+            "newLines": 3,
+            "patch": "+# Feature B\n+\n+Intro text."
+          }
+        ]
+      }
+    ]
+  },
+  "grouped": {
+    "source": "llm",
+    "overallSummary": "Adds documentation for two new features.",
+    "groups": [
+      {
+        "key": "docs",
+        "label": "Documentation",
+        "category": "docs",
+        "summary": "New docs pages for features A and B.",
+        "filePaths": [],
+        "children": [
+          {
+            "key": "docs/featureA",
+            "label": "Feature A docs",
+            "category": "docs",
+            "summary": "Intro page for feature A.",
+            "filePaths": [
+              "docs/featureA/intro.md"
+            ],
+            "critical": true,
+            "fileNotes": [
+              {
+                "path": "docs/featureA/intro.md",
+                "text": "Public-facing page: wording here is quoted by the CLI `--help` output, so keep both in sync.",
+                "critical": true
+              }
+            ],
+            "lineNotes": [
+              {
+                "path": "docs/featureA/intro.md",
+                "side": "additions",
+                "line": 2,
+                "text": "This heading is the anchor other pages link to; renaming it breaks those links."
+              }
+            ]
+          },
+          {
+            "key": "docs/featureB",
+            "label": "Feature B docs",
+            "category": "docs",
+            "summary": "Intro page for feature B.",
+            "filePaths": [
+              "docs/featureB/intro.md"
+            ],
+            "lineNotes": [
+              {
+                "path": "docs/featureB/intro.md",
+                "side": "additions",
+                "line": 3,
+                "text": "Mentions a flag that only lands in the next release."
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "generatedAt": "2026-09-16T00:00:00.000Z",
+    "schemaVersion": 1
+  }
+}

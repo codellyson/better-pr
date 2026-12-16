@@ -6,12 +6,11 @@ const NO_CI_GRACE_MS = 5 * 60_000;
 
 export function gate(item, check) {
   if (item.draft) return 'This request is a draft. Mark it ready on the provider first.';
-  if (item.mergeable == null) return 'waiting';
   if (item.mergeable === false) return `The provider cannot merge this request (${item.mergeStatus || 'blocked'}).`;
   if (check.state === 'failed') return 'A required check failed. Fix it and push a new commit.';
   if (check.state === 'manual') return 'A manual pipeline action is waiting on the provider.';
   if (check.state === 'skipped') return 'The pipeline was skipped. Verify the provider checks before shipping.';
-  if (check.state === 'pending') return 'waiting';
+  if (item.mergeable == null || check.state === 'pending') return 'waiting';
   if (check.state === 'missing') return 'missing';
   return null;
 }
@@ -81,7 +80,7 @@ async function advance(ctx, run) {
     transition(db, run.id, 'merging_target', `Checks passed. Requesting merge into ${run.target}.`);
     try {
       const result = await mergeRequest(ctx, owner, item, run.head_sha);
-      const sha = result?.sha || result?.merge_commit_sha || await branchSHA(ctx, owner, run.provider, run.repo, run.target);
+      const sha = result?.sha || await branchSHA(ctx, owner, run.provider, run.repo, run.target);
       transition(db, run.id, 'waiting_target', `Merged into ${run.target}. Waiting for its checks.`,
         { merged_sha: sha, expected_dev_sha: run.destination === 'prod' ? sha : null, no_ci_since: null });
     } catch (error) {

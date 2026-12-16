@@ -1,0 +1,38 @@
+html,
+body {
+  min-height: 100vh;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  /* Always reserve the scrollbar's width, even on short pages, so content doesn't
+     shift horizontally when navigating between pages that do/don't need to scroll. */
+  scrollbar-gutter: stable;
+}
+
+.diffs-page {
+  /* Default sticky offset used until DiffsPage measures the real DiffsHeader height
+     and overrides this via an inline style. `:root` can't be used: it never matches
+     inside the embed's shadow tree, whereas this class is on DiffsPage's own root. */
+  --diffs-header-height: 10rem;
+}
+
+html.dark,
+.dark {
+  color-scheme: dark;
+  background: #121212;
+}
+
+/* Review-comment Markdown presentation. Kept here rather than in a scoped SFC
+   block so it also reaches the embed's shadow tree: plain (non-Uno) scoped CSS
+   is injected into the top document's <head> and neither crosses into the shadow
+   root nor gets picked up by the embed's Uno extraction. */
+.review-comment-markdown p + p {
+  margin-top: 1em;
+}
+
+.review-comment-markdown sub img {
+  display: inline-block;
+  vertical-align: baseline;
+}

@@ -1,7 +1,7 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createSession, sessionFor, createRun, transition } from './store.js';
-import { cookie, digest, randomToken, readCookie, requireSameOrigin, safeEqual, tokenCipher } from './security.js';
-import { api, branchSHA, checks, compareBranches, exchangeCode, getRequest, getRequestExtras, listRepositories, listRequests, oauthURL, providerUser } from './providers.js';
+import { bearer, cookie, digest, randomToken, readCookie, requireSameOrigin, safeEqual, tokenCipher } from './security.js';
+import { api, branchSHA, checks, compareBranches, exchangeCode, getFile, getRequest, getReview, listRepositories, listRequests, oauthURL, providerUser } from './providers.js';
 import { makeEngine } from './engine.js';
 import { deliveryId, verifyWebhook } from './webhooks.js';
 
@@ -9,7 +9,7 @@ export function createApp({ db, env, staticFile, defer = task => queueMicrotask(
   const config = {
     baseURL: env.BASE_URL || 'http://localhost:3333',
     github: { clientId: env.GITHUB_CLIENT_ID, clientSecret: env.GITHUB_CLIENT_SECRET, webhookSecret: env.GITHUB_WEBHOOK_SECRET },
-    gitlab: { clientId: env.GITLAB_CLIENT_ID, clientSecret: env.GITLAB_CLIENT_SECRET, webhookSecret: env.GITLAB_WEBHOOK_SECRET },
+    gitlab: { url: env.GITLAB_URL, clientId: env.GITLAB_CLIENT_ID, clientSecret: env.GITLAB_CLIENT_SECRET, webhookSecret: env.GITLAB_WEBHOOK_SECRET },
     bootstrapCode: env.BOOTSTRAP_CODE || '',
   };
   if (!['http:', 'https:'].includes(new URL(config.baseURL).protocol)) throw new Error('Invalid BASE_URL');
@@ -26,6 +26,15 @@ function send(res, status, value, headers = {}) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': Buffer.byteLength(body), ...headers });
   res.end(body);
 }
+function page(res, status, title, text, link) {
+  const safe = value => String(value).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'" });
+  res.end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+${link ? `<meta http-equiv="refresh" content="0;url=${safe(link.href)}">` : ''}<title>${safe(title)} · Weaver</title>
+<style>:root{color-scheme:light dark}body{font:16px/1.5 system-ui;max-width:26rem;margin:20vh auto;padding:0 1.5rem}h1{font-size:1.25rem}</style>
+<h1>${safe(title)}</h1><p>${safe(text)}</p>${link ? `<p><a href="${safe(link.href)}">${safe(link.label)}</a></p>` : ''}</html>`);
+}
 function redirect(res, to, headers = {}) { res.writeHead(302, { Location: to, ...headers }); res.end(); }
 function problem(message, status = 400) { return Object.assign(new Error(message), { status }); }
 async function bodyOf(req, limit = 1_000_000) {
@@ -34,11 +43,13 @@ async function bodyOf(req, limit = 1_000_000) {
   return Buffer.concat(parts);
 }
 function member(req) {
-  const result = sessionFor(db, readCookie(req, 'weaver_session'));
-  if (!result) throw problem('Sign in to continue', 401);
+  const result = sessionFor(db, bearer(req) || readCookie(req, 'weaver_session'));
+  if (!result) throw Object.assign(problem('Sign in to continue', 401), { signedOut: true });
   return result;
 }
 function mutation(req, user) {
+  // member() already resolved the session from this header, so there is no ambient cookie to forge.
+  if (bearer(req)) return;
   requireSameOrigin(req, config.baseURL);
   if (!safeEqual(digest(req.headers['x-csrf-token'] || ''), user.csrf_hash)) throw problem('Invalid session token', 403);
 }
@@ -57,7 +68,7 @@ async function route(req, res) {
   const url = new URL(req.url, config.baseURL);
   const path = url.pathname;
   if (req.method === 'GET' && (path === '/' || path === '/app')) return staticFile(res, 'index.html');
-  if (req.method === 'GET' && (path.startsWith('/assets/') || path.startsWith('/fonts/'))) return staticFile(res, path.slice(1));
+  if (req.method === 'GET' && (path.startsWith('/assets/') || path === '/favicon.svg')) return staticFile(res, path.slice(1));
   if (path === '/health' && req.method === 'GET') return send(res, 200, { ok: true });
 
   const webhook = path.match(/^\/webhooks\/(github|gitlab)$/);
@@ -101,6 +112,27 @@ async function route(req, res) {
       { 'Set-Cookie': cookie('weaver_oauth', nonce, { maxAge: 600, secure }) });
   }
 
+  // The desktop app opens this in the browser. It holds the verifier behind `challenge`, so only it can redeem the code.
+  if (path === '/auth/desktop' && req.method === 'GET') {
+    const provider = url.searchParams.get('provider'), challenge = url.searchParams.get('challenge') || '';
+    if (!['github','gitlab'].includes(provider) || !config[provider].clientId || !config[provider].clientSecret)
+      throw problem('This provider is not configured', 400);
+    if (!/^[\w-]{43}$/.test(challenge)) throw problem('Start sign-in from the Weaver app');
+    const state = randomToken(), nonce = randomToken(), verifier = randomToken(), expires = Date.now() + 600_000;
+    db.prepare('DELETE FROM desktop_logins WHERE expires_at<?').run(Date.now());
+    db.prepare('INSERT INTO oauth_states VALUES(?,?,?,?,?,?,?)').run(digest(state), digest(nonce), provider, null, null, verifier, expires);
+    db.prepare('INSERT INTO desktop_logins(state_hash,challenge,expires_at) VALUES(?,?,?)').run(digest(state), challenge, expires);
+    return redirect(res, oauthURL(provider, config, state, verifier), { 'Set-Cookie': cookie('weaver_oauth', nonce, { maxAge: 600, secure }) });
+  }
+  if (path === '/auth/desktop/token' && req.method === 'POST') {
+    const input = JSON.parse((await bodyOf(req)).toString('utf8'));
+    const row = db.prepare('SELECT * FROM desktop_logins WHERE code_hash=? AND expires_at>?').get(digest(String(input.code || '')), Date.now());
+    if (row) db.prepare('DELETE FROM desktop_logins WHERE state_hash=?').run(row.state_hash);
+    const challenge = createHash('sha256').update(String(input.verifier || '')).digest('base64url');
+    if (!row || !safeEqual(row.challenge, challenge)) throw problem('Sign-in expired. Try again.', 403);
+    return send(res, 200, { token: createSession(db, row.member_id).token });
+  }
+
   const callback = path.match(/^\/auth\/(github|gitlab)\/callback$/);
   if (callback && req.method === 'GET') {
     const provider = callback[1], state = url.searchParams.get('state'), code = url.searchParams.get('code');
@@ -110,14 +142,16 @@ async function route(req, res) {
       throw problem('Sign-in expired. Try again.', 403);
     db.prepare('DELETE FROM oauth_states WHERE state_hash=?').run(row.state_hash);
     const tokens = await exchangeCode(provider, config, code, row.verifier);
-    const person = await providerUser(provider, tokens.access_token);
+    const person = await providerUser(provider, tokens.access_token, config);
+    const desktop = db.prepare('SELECT 1 FROM desktop_logins WHERE state_hash=?').get(row.state_hash);
     const existingIdentity = db.prepare('SELECT member_id FROM identities WHERE provider=? AND provider_id=?').get(provider, person.id);
     let memberId = row.member_id || existingIdentity?.member_id;
     if (row.member_id && existingIdentity && existingIdentity.member_id !== row.member_id)
       throw problem('That provider identity belongs to another workspace member', 409);
     if (!memberId) {
       const count = db.prepare('SELECT COUNT(*) AS n FROM members').get().n;
-      if (!row.invite_hash) throw problem('An invitation is required to join this workspace', 403);
+      if (!row.invite_hash) throw problem(desktop ? `This account is not in the workspace yet. Join at ${config.baseURL} with your invitation, then sign in from the app again.`
+        : 'An invitation is required to join this workspace', 403);
       if (!count) {
         if (!safeEqual(row.invite_hash, digest(config.bootstrapCode))) throw problem('Invalid bootstrap code', 403);
       } else {
@@ -140,6 +174,12 @@ async function route(req, res) {
       login=excluded.login,access_token=excluded.access_token,refresh_token=excluded.refresh_token,expires_at=excluded.expires_at`)
       .run(provider, person.id, memberId, person.login, cipher.encrypt(tokens.access_token),
         cipher.encrypt(tokens.refresh_token), tokens.expires_in ? Date.now() + tokens.expires_in * 1000 : null);
+    if (desktop) {
+      const code = randomToken();
+      db.prepare('UPDATE desktop_logins SET code_hash=?,member_id=?,expires_at=? WHERE state_hash=?')
+        .run(digest(code), memberId, Date.now() + 120_000, row.state_hash);
+      return page(res, 200, 'Signed in', 'You can close this tab and go back to Weaver.', { href: `weaver://auth?code=${code}`, label: 'Open Weaver' });
+    }
     const session = createSession(db, memberId);
     return redirect(res, '/', { 'Set-Cookie': [cookie('weaver_session', session.token, { secure }),
       cookie('weaver_csrf', session.csrf, { secure }), cookie('weaver_oauth', '', { maxAge: 0, secure })] });
@@ -147,7 +187,7 @@ async function route(req, res) {
 
   if (!path.startsWith('/api/')) throw problem('Not found', 404);
   if (path === '/api/bootstrap' && req.method === 'GET') {
-    const user = sessionFor(db, readCookie(req, 'weaver_session'));
+    const user = sessionFor(db, bearer(req) || readCookie(req, 'weaver_session'));
     const providers = ['github','gitlab'].filter(p => config[p].clientId && config[p].clientSecret);
     if (!user) return send(res, 200, { signedIn: false, providers, firstMember: !db.prepare('SELECT 1 FROM members LIMIT 1').get() });
     const identities = db.prepare('SELECT provider,login,expires_at FROM identities WHERE member_id=?').all(user.id);
@@ -164,13 +204,13 @@ async function route(req, res) {
   }
   if (path === '/api/signout' && req.method === 'POST') {
     mutation(req, user);
-    db.prepare('DELETE FROM sessions WHERE token_hash=?').run(digest(readCookie(req, 'weaver_session')));
+    db.prepare('DELETE FROM sessions WHERE token_hash=?').run(digest(bearer(req) || readCookie(req, 'weaver_session')));
     return send(res, 200, { ok: true }, { 'Set-Cookie': [cookie('weaver_session', '', { maxAge: 0, secure }), cookie('weaver_csrf', '', { maxAge: 0, secure })] });
   }
   if (path === '/api/invites' && req.method === 'POST') {
     mutation(req, user); requireAdmin(user);
     const code = randomToken();
-    db.prepare('INSERT INTO invites VALUES(?,?,?,?,?)').run(digest(code), user.id, null, Date.now() + 7 * 86_400_000);
+    db.prepare('INSERT INTO invites VALUES(?,?,?,?)').run(digest(code), user.id, null, Date.now() + 7 * 86_400_000);
     return send(res, 201, { code, expiresAt: Date.now() + 7 * 86_400_000 });
   }
   if (path === '/api/watches' && req.method === 'POST') {
@@ -197,13 +237,20 @@ async function route(req, res) {
     }));
     return send(res, 200, { items: results.flatMap(x => x.items || []), errors: results.flatMap(x => x.error ? [x.error] : []), verifiedAt: Date.now() });
   }
-  if (path === '/api/request' && req.method === 'GET') {
+  if ((path === '/api/review' || path === '/api/status') && req.method === 'GET') {
     const provider = url.searchParams.get('provider'), repo = url.searchParams.get('repo'), number = Number(url.searchParams.get('number'));
     requireWatch(provider, repo);
     if (!Number.isSafeInteger(number) || number <= 0) throw problem('Invalid request number');
     const item = await getRequest(ctx, user.id, provider, repo, number);
-    const [extra, check] = await Promise.all([getRequestExtras(ctx, user.id, item), checks(ctx, user.id, provider, repo, item.headSHA)]);
-    return send(res, 200, { ...item, ...extra, checks: check, verifiedAt: Date.now() });
+    if (path === '/api/review') return send(res, 200, await getReview(ctx, user.id, item));
+    return send(res, 200, { ...item, checks: await checks(ctx, user.id, provider, repo, item.headSHA), verifiedAt: Date.now() });
+  }
+  if (path === '/api/file' && req.method === 'GET') {
+    const provider = url.searchParams.get('provider'), repo = url.searchParams.get('repo');
+    const file = url.searchParams.get('path') || '', ref = url.searchParams.get('ref') || '';
+    requireWatch(provider, repo);
+    if (!file || file.split('/').some(part => part === '..' || part === '.') || !/^[0-9a-f]{40,64}$/.test(ref)) throw problem('Invalid file');
+    return send(res, 200, { content: await getFile(ctx, user.id, provider, repo, file, ref) });
   }
   if (path === '/api/preview' && req.method === 'GET') {
     const provider = url.searchParams.get('provider'), repo = url.searchParams.get('repo'), number = Number(url.searchParams.get('number'));
@@ -241,7 +288,8 @@ async function route(req, res) {
     const item = await getRequest(ctx, user.id, provider, repo, number);
     if (item.state !== 'open' && item.state !== 'opened') throw problem('The request is no longer open', 409);
     if (item.target !== 'dev') throw problem('This release ships requests targeting dev', 409);
-    if (item.draft || item.mergeable !== true) throw problem('This request is not mergeable yet', 409);
+    if (input.headSHA && input.headSHA !== item.headSHA) throw problem('New commits arrived since you opened this. Refresh and review them first.', 409);
+    if (item.draft || item.mergeable === false) throw problem('This request is not mergeable yet', 409);
     let devSHA = null, prodSHA = null;
     if (input.destination === 'prod') {
       if (input.confirmProduction !== true) throw problem('Confirm the production preview before shipping', 409);
@@ -332,7 +380,10 @@ async function csrfFor(req) {
       catch (error) {
         const status = error.status && error.status >= 400 && error.status < 600 ? error.status : 500;
         if (status === 500) console.error(error);
-        send(res, status, { error: status === 500 ? 'Unexpected server error' : error.message });
+        const message = status === 500 ? 'Unexpected server error' : error.message;
+        // People land on these two in a browser tab, not through the app's own requests.
+        if (req.method === 'GET' && req.url.startsWith('/auth/')) return page(res, status, 'Could not sign in', message);
+        send(res, status, { error: message, signedOut: error.signedOut });
       }
     },
   };

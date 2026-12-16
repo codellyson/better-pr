@@ -1,0 +1,35 @@
+{
+  "diff": {
+    "ref": {
+      "kind": "github-pr",
+      "owner": "antfu",
+      "repo": "diffs",
+      "number": "1"
+    },
+    "title": "Empty pull request",
+    "label": "#1",
+    "description": "",
+    "url": "https://github.com/antfu/diffs/pull/1",
+    "base": {
+      "sha": "base0000",
+      "ref": "main"
+    },
+    "head": {
+      "sha": "head0000",
+      "ref": "feature/example"
+    },
+    "createdAt": "2026-09-16T00:00:00.000Z",
+    "updatedAt": "2026-09-16T00:00:00.000Z",
+    "author": {
+      "name": "antfu"
+    },
+    "pullRequest": {},
+    "files": []
+  },
+  "grouped": {
+    "source": "rule-based",
+    "groups": [],
+    "generatedAt": "2026-09-16T00:00:00.000Z",
+    "schemaVersion": 1
+  }
+}

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 const enc = encodeURIComponent;
 const jsonHeaders = { Accept: 'application/json', 'Content-Type': 'application/json' };
+const gitlabURL = config => config.gitlab?.url || 'https://gitlab.com';
 const githubHeaders = { 'User-Agent': 'Weaver', 'X-GitHub-Api-Version': '2022-11-28' };
 
 export class ProviderError extends Error {
@@ -10,7 +11,7 @@ export class ProviderError extends Error {
 
 export function oauthURL(provider, config, state, verifier) {
   const redirect = `${config.baseURL}/auth/${provider}/callback`;
-  const url = new URL(provider === 'github' ? 'https://github.com/login/oauth/authorize' : 'https://gitlab.com/oauth/authorize');
+  const url = new URL(provider === 'github' ? 'https://github.com/login/oauth/authorize' : `${gitlabURL(config)}/oauth/authorize`);
   url.searchParams.set('client_id', config[provider].clientId);
   url.searchParams.set('redirect_uri', redirect);
   url.searchParams.set('response_type', 'code');
@@ -25,7 +26,7 @@ export function oauthURL(provider, config, state, verifier) {
 }
 
 export async function exchangeCode(provider, config, code, verifier) {
-  const endpoint = provider === 'github' ? 'https://github.com/login/oauth/access_token' : 'https://gitlab.com/oauth/token';
+  const endpoint = provider === 'github' ? 'https://github.com/login/oauth/access_token' : `${gitlabURL(config)}/oauth/token`;
   const body = provider === 'github'
     ? { client_id: config.github.clientId, client_secret: config.github.clientSecret, code, redirect_uri: `${config.baseURL}/auth/github/callback` }
     : { client_id: config.gitlab.clientId, client_secret: config.gitlab.clientSecret, code, grant_type: 'authorization_code', redirect_uri: `${config.baseURL}/auth/gitlab/callback`, code_verifier: verifier };
@@ -38,7 +39,7 @@ export async function exchangeCode(provider, config, code, verifier) {
 async function refresh(identity, db, cipher, config) {
   if (!identity.refresh_token) throw new ProviderError('Provider authorization expired. Reconnect your account.', 401);
   const provider = identity.provider;
-  const endpoint = provider === 'github' ? 'https://github.com/login/oauth/access_token' : 'https://gitlab.com/oauth/token';
+  const endpoint = provider === 'github' ? 'https://github.com/login/oauth/access_token' : `${gitlabURL(config)}/oauth/token`;
   const body = { grant_type: 'refresh_token', client_id: config[provider].clientId,
     client_secret: config[provider].clientSecret, refresh_token: cipher.decrypt(identity.refresh_token) };
   const res = await fetch(endpoint, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body) });
@@ -50,24 +51,38 @@ async function refresh(identity, db, cipher, config) {
   return data.access_token;
 }
 
-export async function api(db, cipher, config, memberId, provider, path, options = {}) {
+export async function api(...args) { return (await call(...args)).value; }
+
+async function call(db, cipher, config, memberId, provider, path, options = {}) {
   const identity = db.prepare('SELECT * FROM identities WHERE member_id=? AND provider=?').get(memberId, provider);
   if (!identity) throw new ProviderError(`Connect ${provider} before using this repository.`, 401);
   const token = identity.expires_at && identity.expires_at < Date.now() + 60_000
     ? await refresh(identity, db, cipher, config) : cipher.decrypt(identity.access_token);
-  const base = provider === 'github' ? 'https://api.github.com' : 'https://gitlab.com/api/v4';
+  const base = provider === 'github' ? 'https://api.github.com' : `${gitlabURL(config)}/api/v4`;
   const res = await fetch(base + path, { ...options, headers: {
     ...jsonHeaders, Authorization: provider === 'github' ? `Bearer ${token}` : `Bearer ${token}`,
     ...(provider === 'github' ? githubHeaders : {}), ...options.headers,
   } });
-  if (res.status === 204) return null;
+  if (res.status === 204) return { value: null, headers: res.headers };
   const value = await res.json().catch(() => null);
   if (!res.ok) throw new ProviderError(value?.message || value?.error || `${provider} returned ${res.status}`, res.status);
-  return value;
+  return { value, headers: res.headers };
 }
 
-export async function providerUser(provider, accessToken) {
-  const base = provider === 'github' ? 'https://api.github.com/user' : 'https://gitlab.com/api/v4/user';
+// Both providers cap a listing at 100 rows a page; GitHub stops a file listing at 3000.
+async function allPages(ctx, memberId, provider, path) {
+  const rows = [];
+  for (let page = 1; page <= 30; page++) {
+    const { value, headers } = await call(ctx.db, ctx.cipher, ctx.config, memberId, provider, `${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`);
+    rows.push(...value);
+    const more = provider === 'github' ? /rel="next"/.test(headers.get('link') || '') : !!headers.get('x-next-page');
+    if (!more) return rows;
+  }
+  throw new ProviderError('This request is too large to review here. Open it on the provider.', 413);
+}
+
+export async function providerUser(provider, accessToken, config = {}) {
+  const base = provider === 'github' ? 'https://api.github.com/user' : `${gitlabURL(config)}/api/v4/user`;
   const res = await fetch(base, { headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}`,
     ...(provider === 'github' ? githubHeaders : {}) } });
   if (!res.ok) throw new ProviderError('Could not read provider account', res.status);
@@ -100,45 +115,69 @@ export async function listRepositories(ctx, memberId, provider, page = 1) {
 export function normalize(provider, repo, row) {
   if (provider === 'github') return { provider, repo, number: row.number, title: row.title,
     url: row.html_url, source: row.head.ref, target: row.base.ref, headSHA: row.head.sha,
-    draft: row.draft, author: row.user?.login, updatedAt: row.updated_at, merged: !!row.merged_at,
+    draft: row.draft, author: row.user?.login, avatarURL: row.user?.avatar_url, createdAt: row.created_at, updatedAt: row.updated_at, merged: !!row.merged_at,
     state: row.state };
   return { provider, repo, number: row.iid, title: row.title, url: row.web_url,
     source: row.source_branch, target: row.target_branch, headSHA: row.sha || row.diff_refs?.head_sha,
-    draft: row.draft || row.work_in_progress, author: row.author?.username, updatedAt: row.updated_at,
+    draft: row.draft || row.work_in_progress, author: row.author?.username,
+    avatarURL: row.author?.avatar_url, createdAt: row.created_at, updatedAt: row.updated_at,
     merged: row.state === 'merged', state: row.state };
 }
+
+// GitLab has not decided yet in these states; the answer arrives without anyone acting.
+const gitlabSettling = new Set(['unchecked', 'checking', 'preparing', 'approvals_syncing', 'ci_still_running']);
 
 export async function getRequest(ctx, memberId, provider, repo, number) {
   const path = provider === 'github' ? `/repos/${repo}/pulls/${number}` : `/projects/${enc(repo)}/merge_requests/${number}`;
   const row = await api(ctx.db, ctx.cipher, ctx.config, memberId, provider, path);
   const item = normalize(provider, repo, row);
-  item.mergeable = provider === 'github' ? row.mergeable && row.mergeable_state !== 'blocked' && row.mergeable_state !== 'dirty' : row.detailed_merge_status === 'mergeable';
+  item.mergeable = provider === 'github' ? row.mergeable && row.mergeable_state !== 'blocked' && row.mergeable_state !== 'dirty'
+    : gitlabSettling.has(row.detailed_merge_status) ? null : row.detailed_merge_status === 'mergeable';
   item.mergeStatus = provider === 'github' ? row.mergeable_state : row.detailed_merge_status;
-  item.mergeCommitSHA = row.merge_commit_sha || null;
+  item.mergeCommitSHA = row.merge_commit_sha || (provider === 'gitlab' && row.squash_commit_sha) || null;
   item.description = row.body || row.description || '';
+  item.baseSHA = provider === 'github' ? row.base?.sha : row.diff_refs?.base_sha;
   return item;
 }
 
-export async function getRequestExtras(ctx, memberId, item) {
+// The whole diff, with each provider's field names ironed out. Patches are passed through as sent.
+export async function getReview(ctx, memberId, item) {
   const { provider, repo, number } = item;
   if (provider === 'github') {
-    const [files, commits, reviews] = await Promise.all([
-      api(ctx.db, ctx.cipher, ctx.config, memberId, provider, `/repos/${repo}/pulls/${number}/files?per_page=100`),
-      api(ctx.db, ctx.cipher, ctx.config, memberId, provider, `/repos/${repo}/pulls/${number}/commits?per_page=100`),
-      api(ctx.db, ctx.cipher, ctx.config, memberId, provider, `/repos/${repo}/pulls/${number}/reviews?per_page=100`),
+    const base = `/repos/${repo}`;
+    const [files, commits, comparison] = await Promise.all([
+      allPages(ctx, memberId, provider, `${base}/pulls/${number}/files`),
+      allPages(ctx, memberId, provider, `${base}/pulls/${number}/commits`),
+      // The file listing is against the merge base, which the pull request itself does not name.
+      api(ctx.db, ctx.cipher, ctx.config, memberId, provider, `${base}/compare/${item.baseSHA}...${item.headSHA}?per_page=1`),
     ]);
-    return { files: files.map(x => ({ path: x.filename, additions: x.additions, deletions: x.deletions, status: x.status, patch: x.patch || null })),
-      commits: commits.map(x => ({ sha: x.sha, title: x.commit.message.split('\n')[0] })),
-      reviews: reviews.map(x => ({ author: x.user?.login, state: x.state })) };
+    return { ...item, baseSHA: comparison.merge_base_commit.sha,
+      files: files.map(x => ({ path: x.filename, previousPath: x.previous_filename, status: githubStatus[x.status] || 'modified', sha: x.sha,
+        patch: x.patch ?? null, additions: x.additions, deletions: x.deletions, truncated: x.patch == null && x.changes > 0 })),
+      commits: commits.map(x => ({ sha: x.sha, message: x.commit.message, author: x.author?.login || x.commit.author?.name, date: x.commit.author?.date })) };
   }
-  const [changes, commits, approvals] = await Promise.all([
-    api(ctx.db, ctx.cipher, ctx.config, memberId, provider, `/projects/${enc(repo)}/merge_requests/${number}/changes`),
-    api(ctx.db, ctx.cipher, ctx.config, memberId, provider, `/projects/${enc(repo)}/merge_requests/${number}/commits?per_page=100`),
-    api(ctx.db, ctx.cipher, ctx.config, memberId, provider, `/projects/${enc(repo)}/merge_requests/${number}/approvals`),
+  const base = `/projects/${enc(repo)}/merge_requests/${number}`;
+  const [files, commits] = await Promise.all([
+    allPages(ctx, memberId, provider, `${base}/diffs`),
+    allPages(ctx, memberId, provider, `${base}/commits`),
   ]);
-  return { files: (changes.changes || []).map(x => ({ path: x.new_path, status: x.new_file ? 'added' : x.deleted_file ? 'removed' : 'modified', patch: x.diff || null })),
-    commits: commits.map(x => ({ sha: x.id, title: x.title })),
-    reviews: { approved: approvals.approved, approvalsLeft: approvals.approvals_left } };
+  return { ...item,
+    files: files.map(x => ({ path: x.new_path, previousPath: x.renamed_file ? x.old_path : undefined,
+      status: x.new_file ? 'added' : x.deleted_file ? 'removed' : x.renamed_file ? 'renamed' : 'modified',
+      patch: x.diff || null, truncated: !!(x.too_large || x.collapsed) })),
+    commits: commits.reverse().map(x => ({ sha: x.id, message: x.message || x.title, author: x.author_name, date: x.created_at })) };
+}
+
+const githubStatus = { added: 'added', removed: 'removed', renamed: 'renamed', copied: 'copied' };
+
+export async function getFile(ctx, memberId, provider, repo, path, ref) {
+  const url = provider === 'github' ? `/repos/${repo}/contents/${path.split('/').map(enc).join('/')}?ref=${ref}`
+    : `/projects/${enc(repo)}/repository/files/${enc(path)}?ref=${ref}`;
+  let row;
+  try { row = await api(ctx.db, ctx.cipher, ctx.config, memberId, provider, url); }
+  catch (error) { if (error.status === 404) return null; throw error; }
+  if (row.encoding !== 'base64') throw new ProviderError('This file is too large to load here. Open it on the provider.', 413);
+  return Buffer.from(row.content, 'base64').toString('utf8');
 }
 
 export async function checks(ctx, memberId, provider, repo, sha) {
@@ -183,8 +222,10 @@ export async function mergeRequest(ctx, memberId, item, sha) {
   const { provider, repo, number } = item;
   if (provider === 'github') return api(ctx.db, ctx.cipher, ctx.config, memberId, provider,
     `/repos/${repo}/pulls/${number}/merge`, { method: 'PUT', body: JSON.stringify({ sha, merge_method: 'merge' }) });
-  return api(ctx.db, ctx.cipher, ctx.config, memberId, provider,
+  const row = await api(ctx.db, ctx.cipher, ctx.config, memberId, provider,
     `/projects/${enc(repo)}/merge_requests/${number}/merge`, { method: 'PUT', body: JSON.stringify({ sha, should_remove_source_branch: false }) });
+  // `row.sha` is the source head. It is only what landed on the target after a fast-forward.
+  return { sha: row.merge_commit_sha || row.squash_commit_sha || row.sha };
 }
 
 export async function findPromotion(ctx, memberId, provider, repo, runId) {

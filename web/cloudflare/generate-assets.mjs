@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const directory = dirname(fileURLToPath(import.meta.url));
-const root = join(directory, '..', 'dist');
+const root = join(directory, '../../client/app/dist');
 const assets = {};
 function collect(folder, prefix = '') {
   for (const entry of readdirSync(folder, { withFileTypes: true })) {

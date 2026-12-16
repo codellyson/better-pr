@@ -5,5 +5,3 @@
 *.iconset/
 .impeccable/
 dist/
-web/ui/auto-imports.d.ts
-web/ui/components.d.ts

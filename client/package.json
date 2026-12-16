@@ -1,0 +1,15 @@
+{
+  "name": "weaver-client",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm -F @weaver/app dev",
+    "build": "pnpm -F @weaver/app build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}
