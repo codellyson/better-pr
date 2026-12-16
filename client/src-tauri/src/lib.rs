@@ -11,7 +11,7 @@ use tauri_plugin_opener::OpenerExt;
 /// Set BETTER_PR_SERVER when building to point the app at another better-pr server.
 const SERVER: &str = match option_env!("BETTER_PR_SERVER") {
     Some(server) => server,
-    None => "https://weaver.passalong.dev",
+    None => "https://better-pr.kreativekorna.com",
 };
 
 struct Shell {

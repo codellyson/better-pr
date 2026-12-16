@@ -53,7 +53,7 @@ function serve(app, request) {
   });
 }
 
-export class WeaverWorkspace extends DurableObject {
+export class BetterPrWorkspace extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     ctx.blockConcurrencyWhile(async () => {
@@ -98,6 +98,6 @@ export default {
         'Cache-Control': 'no-store',
       } });
     }
-    return env.WEAVER_WORKSPACE.getByName('passalong-weaver').fetch(request);
+    return env.BETTER_PR_WORKSPACE.getByName('better-pr').fetch(request);
   },
 };

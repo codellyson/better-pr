@@ -13,7 +13,7 @@ pnpm install
 pnpm tauri build
 ```
 
-The app talks to `https://weaver.passalong.dev`. Set `BETTER_PR_SERVER` while building to use another server, such as `BETTER_PR_SERVER=http://localhost:3340` with `npm run demo` in `../web`.
+The app talks to `https://better-pr.kreativekorna.com`. Set `BETTER_PR_SERVER` while building to use another server, such as `BETTER_PR_SERVER=http://localhost:3340` with `npm run demo` in `../web`.
 
 Signing in opens the browser and comes back through a `better-pr://` link, which macOS only delivers to a built `.app`, not to `pnpm tauri dev`. Cancelling in the browser comes back the same way. Connecting or reconnecting an account from the app joins it to the person already signed in.
 

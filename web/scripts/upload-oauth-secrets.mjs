@@ -43,13 +43,13 @@ try {
       [secretName]: { type: 'secret_text', text: clientSecret },
     },
   }), { mode: 0o600 });
-  const result = spawnSync(cf, ['workers', 'secrets', 'bulk', '--worker', 'weaver-web', '--file', bodyFile], {
+  const result = spawnSync(cf, ['workers', 'secrets', 'bulk', '--worker', 'better-pr', '--file', bodyFile], {
     encoding: 'utf8',
     env: childEnv,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   if (result.error) console.error(`Could not run Cloudflare CLI: ${result.error.message}`);
-  if (result.status === 0) console.log(`${prefix} OAuth credentials uploaded to weaver-web.`);
+  if (result.status === 0) console.log(`${prefix} OAuth credentials uploaded to better-pr.`);
   else if (result.stderr) console.error(result.stderr.trim());
   process.exitCode = result.error ? 1 : result.status ?? 1;
 } finally {

@@ -32,7 +32,7 @@ fs.writeFileSync(process.env.CAPTURE, JSON.stringify({
       const result = spawnSync(process.execPath, [script, provider], { env: { ...process.env, CAPTURE: capture }, encoding: 'utf8' });
       assert.equal(result.status, 0, result.stderr);
       const sent = JSON.parse(readFileSync(capture, 'utf8'));
-      assert.deepEqual(sent.args, ['workers', 'secrets', 'bulk', '--worker', 'weaver-web', '--file']);
+      assert.deepEqual(sent.args, ['workers', 'secrets', 'bulk', '--worker', 'better-pr', '--file']);
       assert.deepEqual(sent.body, { secrets: {
         [`${prefix}_CLIENT_ID`]: { type: 'secret_text', text: id },
         [`${prefix}_CLIENT_SECRET`]: { type: 'secret_text', text: secret },

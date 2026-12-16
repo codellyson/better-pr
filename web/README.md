@@ -31,18 +31,18 @@ To try everything without real accounts, run `npm run demo` and open `http://loc
 
 ## Cloudflare deployment
 
-`weaver.passalong.dev` runs on a Cloudflare Worker with one SQLite-backed Durable Object for workspace state and run alarms. `cloudflare.config.ts` declares the custom domain and bindings. Run `npm run build` to validate the Worker bundle. `npm run deploy` publishes it after `cf auth login`; production secrets can be supplied with `cf deploy --secrets-file /path/to/secrets.json`.
+`better-pr.kreativekorna.com` is set up to run on a Cloudflare Worker with one SQLite-backed Durable Object for workspace state and run alarms. `cloudflare.config.ts` declares the custom domain and bindings. Run `npm run build` to validate the Worker bundle. `npm run deploy` publishes it after `cf auth login`; production secrets can be supplied with `cf deploy --secrets-file /path/to/secrets.json`.
 
-The deployed Worker requires `TOKEN_ENCRYPTION_KEY` (32 random bytes in base64). To let people connect a code host, create a [GitHub OAuth app](https://github.com/settings/applications/new) or open [GitLab Applications](https://gitlab.com/-/user_settings/applications) and add a new application. Use `https://weaver.passalong.dev` as the homepage and the matching callback below:
+The deployed Worker requires `TOKEN_ENCRYPTION_KEY` (32 random bytes in base64). To let people connect a code host, create a [GitHub OAuth app](https://github.com/settings/applications/new) or open [GitLab Applications](https://gitlab.com/-/user_settings/applications) and add a new application. Use `https://better-pr.kreativekorna.com` as the homepage and the matching callback below:
 
 | Provider | Callback URL | Worker secrets | OAuth scopes |
 | --- | --- | --- | --- |
-| GitHub | `https://weaver.passalong.dev/auth/github/callback` | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | `read:user`, `repo` |
-| GitLab | `https://weaver.passalong.dev/auth/gitlab/callback` | `GITLAB_CLIENT_ID`, `GITLAB_CLIENT_SECRET` | `read_user`, `api` |
+| GitHub | `https://better-pr.kreativekorna.com/auth/github/callback` | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | `read:user`, `repo` |
+| GitLab | `https://better-pr.kreativekorna.com/auth/gitlab/callback` | `GITLAB_CLIENT_ID`, `GITLAB_CLIENT_SECRET` | `read_user`, `api` |
 
-Add the provider's client ID and secret to the matching entries in the ignored `web/.env` file, then run `npm run secrets:gitlab` or `npm run secrets:github` from `web/`. The command uploads only that provider's two values to the existing `weaver-web` Worker through the project's authenticated Cloudflare CLI. It uses a temporary, mode-0600 request file that is deleted after the command and does not print the secret values. Sign in with `cf auth login` if needed. Reload better-pr afterward. Keep these values out of source control. OAuth access and refresh tokens are encrypted in Durable Object storage and never sent to the browser.
+Add the provider's client ID and secret to the matching entries in the ignored `web/.env` file, then run `npm run secrets:gitlab` or `npm run secrets:github` from `web/`. The command uploads only that provider's two values to the `better-pr` Worker through the project's authenticated Cloudflare CLI. It uses a temporary, mode-0600 request file that is deleted after the command and does not print the secret values. Sign in with `cf auth login` if needed. Reload better-pr afterward. Keep these values out of source control. OAuth access and refresh tokens are encrypted in Durable Object storage and never sent to the browser.
 
-Optional signed webhook endpoints are `https://weaver.passalong.dev/webhooks/github` and `https://weaver.passalong.dev/webhooks/gitlab`, with matching `GITHUB_WEBHOOK_SECRET` or `GITLAB_WEBHOOK_SECRET`. Webhooks speed up polling; alarms still reconcile after missed deliveries. GitLab signed webhooks require a GitLab version that supports signing tokens. The server rejects unsigned webhooks.
+Optional signed webhook endpoints are `https://better-pr.kreativekorna.com/webhooks/github` and `https://better-pr.kreativekorna.com/webhooks/gitlab`, with matching `GITHUB_WEBHOOK_SECRET` or `GITLAB_WEBHOOK_SECRET`. Webhooks speed up polling; alarms still reconcile after missed deliveries. GitLab signed webhooks require a GitLab version that supports signing tokens. The server rejects unsigned webhooks.
 
 Merges use the OAuth identity of the person who starts a run. If that authorization expires or loses access, the run stops and better-pr shows a Reconnect button. An outage on the provider's side does not ask for a reconnect. The provider's branch rules and merge permissions remain the final authority. A stop prevents future steps and cannot reverse a provider merge that has already been accepted.
 
