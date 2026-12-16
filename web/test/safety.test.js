@@ -27,6 +27,14 @@ test('shipping gate distinguishes draft, conflict, failed, pending and missing c
   assert.match(gate(item, { state: 'manual' }), /manual/);
   assert.match(gate(item, { state: 'skipped' }), /skipped/);
   assert.equal(gate(item, { state: 'passed' }), null);
+  // GitHub says "blocked" and GitLab "ci_must_pass" both while required checks run and once they are refused.
+  for (const mergeStatus of ['blocked', 'ci_must_pass']) {
+    const held = { ...item, mergeable: false, mergeStatus };
+    assert.equal(gate(held, { state: 'pending' }), 'waiting');
+    assert.equal(gate(held, { state: 'missing' }), 'missing');
+    assert.match(gate(held, { state: 'passed' }), /cannot merge/);
+  }
+  assert.match(gate({ ...item, mergeable: false, mergeStatus: 'conflict' }, { state: 'pending' }), /cannot merge/);
 });
 
 test('GitHub webhook requires valid HMAC and delivery identifier', () => {

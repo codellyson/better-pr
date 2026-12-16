@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { createSession, sessionFor, createRun, transition } from './store.js';
 import { bearer, cookie, digest, randomToken, readCookie, requireSameOrigin, safeEqual, tokenCipher } from './security.js';
 import { saveAccount } from './accounts.js';
-import { accessTo, api, branchSHA, checks, compareBranches, createRequest, defaultBranch, exchangeCode, getFile, getRequest, getReview, listRepositories, listRequests, oauthURL, PROVIDER_NAME, providerUser, searchBranches } from './providers.js';
-import { makeEngine } from './engine.js';
+import { accessTo, api, branchSHA, checks, compareBranches, createRequest, defaultBranch, exchangeCode, getFile, getRequest, getReview, listRepositories, listRequests, oauthURL, PROVIDER_NAME, providerUser, pushedBranches, searchBranches, usesChecks } from './providers.js';
+import { heldByChecks, makeEngine } from './engine.js';
 import { deliveryId, verifyWebhook } from './webhooks.js';
 
 export function createApp({ db, env, staticFile, defer = task => queueMicrotask(task) }) {
@@ -238,6 +238,13 @@ async function route(req, res) {
     }));
     return send(res, 200, { items: results.flatMap(x => x.items || []), errors: results.flatMap(x => x.error ? [x.error] : []), reconnect: lostAccounts(user), verifiedAt: Date.now() });
   }
+  if (path === '/api/pushed' && req.method === 'GET') {
+    const logins = new Map(db.prepare('SELECT provider,login FROM identities WHERE member_id=?').all(user.id).map(x => [x.provider, x.login]));
+    // A suggestion, not a listing: a repository that fails here already says so in /api/requests.
+    const found = await Promise.all(followsOf(user).filter(w => logins.has(w.provider))
+      .map(w => pushedBranches(ctx, user.id, w.provider, w.path, logins.get(w.provider)).catch(() => [])));
+    return send(res, 200, { items: found.flat().sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)) });
+  }
   if (path === '/api/requests' && req.method === 'POST') {
     mutation(req, user);
     const input = JSON.parse((await bodyOf(req)).toString('utf8'));
@@ -254,7 +261,9 @@ async function route(req, res) {
     if (!Number.isSafeInteger(number) || number <= 0) throw problem('Invalid request number');
     const item = await getRequest(ctx, user.id, provider, repo, number);
     if (path === '/api/review') return send(res, 200, await getReview(ctx, user.id, item));
-    return send(res, 200, { ...item, checks: await checks(ctx, user.id, provider, repo, item.headSHA), verifiedAt: Date.now() });
+    const check = await checks(ctx, user.id, provider, repo, item.headSHA);
+    if (check.state === 'missing') check.expected = await usesChecks(ctx, user.id, provider, repo, item.target, 'request');
+    return send(res, 200, { ...item, checks: check, heldByChecks: heldByChecks(item, check), verifiedAt: Date.now() });
   }
   if (path === '/api/file' && req.method === 'GET') {
     const provider = url.searchParams.get('provider'), repo = url.searchParams.get('repo');
@@ -266,7 +275,8 @@ async function route(req, res) {
   if (path === '/api/repository' && req.method === 'GET') {
     const provider = url.searchParams.get('provider'), repo = url.searchParams.get('repo');
     requireRepo(provider, repo);
-    return send(res, 200, { defaultBranch: await defaultBranch(ctx, user.id, provider, repo) });
+    const [branch, access] = await Promise.all([defaultBranch(ctx, user.id, provider, repo), accessTo(ctx, user.id, provider, repo)]);
+    return send(res, 200, { defaultBranch: branch, canMerge: access === 'merge' });
   }
   if (path === '/api/compare' && req.method === 'GET') {
     const provider = url.searchParams.get('provider'), repo = url.searchParams.get('repo');
@@ -318,7 +328,7 @@ async function route(req, res) {
     const item = await getRequest(ctx, user.id, provider, repo, number);
     if (item.state !== 'open' && item.state !== 'opened') throw problem('The request is no longer open', 409);
     if (input.headSHA && input.headSHA !== item.headSHA) throw problem('New commits arrived since you opened this. Refresh and review them first.', 409);
-    if (item.draft || item.mergeable === false) throw problem('This request is not mergeable yet', 409);
+    if (item.draft || (item.mergeable === false && !['blocked', 'ci_must_pass'].includes(item.mergeStatus))) throw problem('This request is not mergeable yet', 409);
     let devSHA = null, prodSHA = null, promoteTo = null;
     if (input.destination === 'prod') {
       if (input.confirmProduction !== true) throw problem('Review what would be merged before shipping', 409);
@@ -358,7 +368,7 @@ async function route(req, res) {
     if (input.devSHA !== devSHA || input.prodSHA !== prodSHA || input.confirmProduction !== true)
       throw problem('The branches changed since you reviewed this. Review it again.', 409);
     const check = await checks(ctx, user.id, run.provider, run.repo, devSHA);
-    if (check.state !== 'passed') throw problem(`${run.target} checks are ${check.state}. Wait for them to pass.`, 409);
+    if (check.state !== 'passed' && (check.state !== 'missing' || await usesChecks(ctx, user.id, run.provider, run.repo, run.target, 'push'))) throw problem(`${run.target} checks are ${check.state}. Wait for them to pass.`, 409);
     let nextState = 'creating_promotion', promotionSHA = null;
     if (run.promotion_number) {
       const promotion = await getRequest(ctx, user.id, run.provider, run.repo, run.promotion_number);

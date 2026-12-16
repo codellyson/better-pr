@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import type { Provider, RequestItem } from './api'
+import type { Provider, RequestItem, Run } from './api'
 import type { Commit } from './new-request'
 import { useLocalStorage } from '@vueuse/core'
 import { computed, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import LoadingState from '../components/LoadingState.vue'
 import { useDocumentTitle } from '../composables/useDocumentTitle'
 import { routeForRequest } from '../source-routes'
@@ -11,10 +11,13 @@ import { api, messageOf, repoQuery } from './api'
 import AppNav from './AppNav.vue'
 import BranchSelect from './BranchSelect.vue'
 import { draftFrom } from './new-request'
+import { loadRuns, runs } from './runs'
 import { session } from './session'
 
 useDocumentTitle('New request')
 const router = useRouter()
+const route = useRoute()
+const toast = useToast()
 
 const repositories = computed(() => (session.value?.watches ?? []).map(watch => ({
   ...watch,
@@ -23,7 +26,8 @@ const repositories = computed(() => (session.value?.watches ?? []).map(watch => 
   icon: watch.provider === 'gitlab' ? 'i-ph-gitlab-logo-duotone' : 'i-ph-github-logo-duotone',
 })))
 const last = useLocalStorage('better-pr:last-repository', '')
-const chosen = ref((repositories.value.find(repo => repo.value === last.value) ?? repositories.value[0])?.value)
+const asking = repositories.value.find(repo => repo.value === route.query.repo)
+const chosen = ref((asking ?? repositories.value.find(repo => repo.value === last.value) ?? repositories.value[0])?.value)
 const repository = computed(() => repositories.value.find(repo => repo.value === chosen.value))
 const where = computed(() => repository.value && { provider: repository.value.provider as Provider, repo: repository.value.path })
 const noun = computed(() => where.value?.provider === 'gitlab' ? 'merge request' : 'pull request')
@@ -34,17 +38,25 @@ const title = ref('')
 const description = ref('')
 const draft = ref(false)
 const error = ref('')
-const busy = ref(false)
+const busy = ref<'create' | 'merge' | false>(false)
+const canMerge = ref(false)
+// The branch the inbox sent them here with, used once.
+let suggested = asking && typeof route.query.from === 'string' ? route.query.from : undefined
 
 watch(where, async (repo) => {
-  from.value = to.value = undefined
+  from.value = suggested
+  to.value = suggested = undefined
+  canMerge.value = false
   if (!repo)
     return
   try {
-    const { defaultBranch } = await api<{ defaultBranch: string }>(`/api/repository?${repoQuery(repo)}`)
-    // Slower than the person, or than their next choice of repository.
-    if (repo === where.value && !to.value)
-      to.value = defaultBranch
+    const found = await api<{ defaultBranch: string, canMerge: boolean }>(`/api/repository?${repoQuery(repo)}`)
+    if (repo !== where.value)
+      return
+    canMerge.value = found.canMerge
+    // Slower than the person.
+    if (!to.value && found.defaultBranch !== from.value)
+      to.value = found.defaultBranch
   }
   catch (reason) {
     if (repo === where.value)
@@ -88,12 +100,27 @@ async function compare() {
 }
 watch([from, to], compare)
 
-async function create() {
-  busy.value = true
+const offerMerge = computed(() => canMerge.value && !draft.value)
+const complete = computed(() => !busy.value && !!commits.value?.length && !!title.value.trim())
+
+async function merge({ provider, repo, number, headSHA }: RequestItem) {
+  // Someone pushed after the commits were listed here: what would merge was never on screen.
+  if (!commits.value!.some(commit => commit.sha === headSHA))
+    throw new Error('New commits arrived. Review them, then merge.')
+  const started = await api<Run>('/api/runs', 'POST', { provider, repo, number, destination: 'dev', headSHA })
+  runs.value = [started, ...runs.value]
+  void loadRuns()
+}
+
+async function create(andMerge = false) {
+  busy.value = andMerge ? 'merge' : 'create'
   error.value = ''
   try {
     const made = await api<RequestItem>('/api/requests', 'POST', { ...where.value, from: from.value, to: to.value, title: title.value, description: description.value, draft: draft.value })
     last.value = chosen.value!
+    // The request exists by now, so its own page is the place to carry on either way.
+    if (andMerge)
+      await merge(made).catch(reason => toast.add({ title: 'Created, but not merging', description: messageOf(reason), color: 'error' }))
     await router.push(routeForRequest(made.provider, made.repo, made.number))
   }
   catch (reason) {
@@ -120,14 +147,14 @@ async function create() {
         New {{ noun }}
       </h1>
       <UFormField label="Repository">
-        <USelectMenu v-model="chosen" :items="repositories" value-key="value" :icon="repository?.icon" :search-input="{ placeholder: 'Search your repositories' }" :disabled="busy" class="w-full" />
+        <USelectMenu v-model="chosen" :items="repositories" value-key="value" :icon="repository?.icon" :search-input="{ placeholder: 'Search your repositories' }" :disabled="!!busy" class="w-full" />
       </UFormField>
       <div v-if="where" class="grid gap-4 sm:grid-cols-2">
         <UFormField label="From">
-          <BranchSelect v-model="from" v-bind="where" :exclude="to" :disabled="busy" />
+          <BranchSelect v-model="from" v-bind="where" :exclude="to" :disabled="!!busy" />
         </UFormField>
         <UFormField label="Into">
-          <BranchSelect v-model="to" v-bind="where" :exclude="from" :disabled="busy" />
+          <BranchSelect v-model="to" v-bind="where" :exclude="from" :disabled="!!busy" />
         </UFormField>
       </div>
 
@@ -144,12 +171,12 @@ async function create() {
           </ul>
         </div>
         <UFormField label="Title" required>
-          <UInput v-model="title" :disabled="busy" class="w-full" />
+          <UInput v-model="title" :disabled="!!busy" class="w-full" />
         </UFormField>
         <UFormField label="Description">
-          <UTextarea v-model="description" :rows="6" autoresize :maxrows="20" :disabled="busy" class="w-full" />
+          <UTextarea v-model="description" :rows="6" autoresize :maxrows="20" :disabled="!!busy" class="w-full" />
         </UFormField>
-        <UCheckbox v-model="draft" label="Draft" description="It can't merge until you mark it ready." :disabled="busy" />
+        <UCheckbox v-model="draft" label="Draft" description="It can't merge until you mark it ready." :disabled="!!busy" />
       </template>
       <p v-else-if="commits" class="text-sm text-muted">
         {{ to }} already has everything on {{ from }}.
@@ -162,11 +189,15 @@ async function create() {
         </button>
       </p>
       <div class="flex justify-end gap-2">
-        <UButton color="neutral" variant="outline" to="/" :disabled="busy">
+        <UButton color="neutral" variant="outline" to="/" :disabled="!!busy">
           Cancel
         </UButton>
-        <UButton type="submit" :loading="busy" :disabled="busy || !commits?.length || !title.trim()">
-          Create {{ noun }}
+        <!-- Enter in the title submits: that only creates, it never merges. -->
+        <UButton type="submit" :color="offerMerge ? 'neutral' : 'primary'" :variant="offerMerge ? 'outline' : 'solid'" :loading="busy === 'create'" :disabled="!complete">
+          Create {{ offerMerge ? 'only' : noun }}
+        </UButton>
+        <UButton v-if="offerMerge" :loading="busy === 'merge'" :disabled="!complete" @click="create(true)">
+          Create and merge
         </UButton>
       </div>
     </form>

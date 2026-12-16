@@ -27,7 +27,10 @@ export interface RequestStatus extends RequestItem {
   /** `null` while the provider is still working it out. */
   mergeable: boolean | null
   mergeStatus?: string
-  checks: { state: CheckState, entries: { name: string, state: string }[] }
+  /** The provider only refuses because required checks have not finished. */
+  heldByChecks?: boolean
+  /** `expected` comes with `missing`: whether checks normally run here. */
+  checks: { state: CheckState, expected?: boolean, entries: { name: string, state: string }[] }
 }
 
 export interface Run {
@@ -55,6 +58,9 @@ export interface Run {
   updated_at: number
   events: { at: number, state: string, message: string }[]
 }
+
+/** A branch this person pushed that has no request yet. */
+export interface PushedBranch { provider: Provider, repo: string, branch: string, title: string, updatedAt: string }
 
 /** The heads of the first and second branch, and what the first has that the second does not. */
 export interface BranchPreview {

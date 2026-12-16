@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import LoadingState from '../components/LoadingState.vue'
-import type { Provider, RequestItem } from './api'
+import type { Provider, PushedBranch, RequestItem } from './api'
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import PrStatusIcon from '../components/diff/PrStatusIcon.vue'
@@ -19,11 +19,15 @@ useDocumentTitle('Inbox')
 const route = useRoute()
 const query = ref(typeof route.query.repo === 'string' ? route.query.repo : '')
 const items = ref<RequestItem[]>()
+const pushed = ref<PushedBranch[]>([])
+const allPushed = ref(false)
 const problems = ref<string[]>([])
 const loading = ref(false)
 
 async function load() {
   loading.value = true
+  // Only a suggestion, so it neither holds up the inbox nor reports its own errors.
+  void api<{ items: PushedBranch[] }>('/api/pushed').then(({ items }) => pushed.value = items, () => {})
   try {
     const result = await api<{ items: RequestItem[], errors: string[], reconnect: Provider[] }>('/api/requests')
     items.value = result.items
@@ -41,13 +45,11 @@ void load()
 
 const watches = computed(() => session.value?.watches ?? [])
 const isMine = (item: RequestItem) => !!session.value?.identities?.some(identity => identity.provider === item.provider && identity.login === item.author)
+const matches = (text: string) => query.value.toLowerCase().split(/\s+/).every(word => text.toLowerCase().includes(word))
+const ready = computed(() => pushed.value.filter(item => matches(`${item.title} ${item.repo} ${item.branch}`)))
 const sections = computed(() => {
-  const words = query.value.toLowerCase().split(/\s+/).filter(Boolean)
   const found = (items.value ?? [])
-    .filter((item) => {
-      const text = `${item.title} ${item.repo} ${item.author} ${requestMark(item.provider, item.number)}`.toLowerCase()
-      return words.every(word => text.includes(word))
-    })
+    .filter(item => matches(`${item.title} ${item.repo} ${item.author} ${requestMark(item.provider, item.number)}`))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   return [
     { label: 'Yours', items: found.filter(isMine) },
@@ -80,13 +82,34 @@ const isShipping = (item: RequestItem) => runs.value.some(run => isActive(run) &
         </UButton>
       </template>
     </UEmpty>
-    <UEmpty v-else-if="items && !sections.length" variant="naked" icon="i-ph-check-circle-duotone" :title="query ? 'Nothing matches that search' : 'Nothing open'" class="py-12">
+    <UEmpty v-else-if="items && !sections.length && !ready.length" variant="naked" icon="i-ph-check-circle-duotone" :title="query ? 'Nothing matches that search' : 'Nothing open'" class="py-12">
       <template v-if="query" #actions>
         <UButton color="neutral" variant="outline" @click="query = ''">
           Clear search
         </UButton>
       </template>
     </UEmpty>
+
+    <section v-if="ready.length">
+      <h2 class="mb-2 text-sm font-semibold">
+        Pushed, no request yet <span class="font-normal text-muted tabular-nums">{{ ready.length }}</span>
+      </h2>
+      <ul class="overflow-hidden border border-default rounded-lg">
+        <li v-for="item in allPushed ? ready : ready.slice(0, 5)" :key="`${item.provider}:${item.repo}:${item.branch}`" class="border-b border-default last:border-b-0">
+          <RouterLink :to="{ path: '/new', query: { repo: `${item.provider}:${item.repo}`, from: item.branch } }" class="flex items-start gap-3 px-4 py-3 hover:bg-elevated/60">
+            <UIcon name="i-ph-git-branch-duotone" class="mt-0.5 size-4 shrink-0 text-muted" />
+            <span class="min-w-0 flex flex-1 flex-col gap-0.5">
+              <span class="break-words font-medium leading-snug">{{ item.title }}</span>
+              <span class="break-all text-xs text-muted">{{ item.repo }} · {{ item.branch }}</span>
+            </span>
+            <time :datetime="item.updatedAt" class="shrink-0 pt-0.5 text-xs text-muted">{{ formatTimeAgo(new Date(item.updatedAt), 'en') }}</time>
+          </RouterLink>
+        </li>
+      </ul>
+      <UButton v-if="ready.length > 5 && !allPushed" color="neutral" variant="link" class="mt-1" @click="allPushed = true">
+        Show all {{ ready.length }}
+      </UButton>
+    </section>
 
     <section v-for="section in sections" :key="section.label">
       <h2 class="mb-2 text-sm font-semibold">

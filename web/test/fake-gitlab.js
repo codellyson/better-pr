@@ -13,7 +13,7 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
   const user = PEOPLE[0];
   const state = {
     person: user, people: structuredClone(PEOPLE), sessions: new Map(), refreshes: 0,
-    merged: false, branches: { dev: sha('d'), prd: sha('e'), main: sha('d'), 'release/1.0': sha('e') }, pipelines: { [sha('a')]: -Infinity, [sha('d')]: -Infinity },
+    merged: false, branches: { dev: sha('d'), prd: sha('e'), main: sha('d'), 'release/1.0': sha('e'), 'feat/coupons': sha('5') }, pipelines: { [sha('a')]: -Infinity, [sha('d')]: -Infinity },
     head: sha('a'), tokens: 0, mergeStatus: 'mergeable',
     files: request.files || [
       { old_path: 'src/cart.js', new_path: 'src/cart.js', diff: '@@ -1,2 +1,2 @@\n const a = 1;\n-const b = 2;\n+const b = 3;\n' },
@@ -84,7 +84,8 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
     if (path.includes('team%2Fapp') && !me.access) return send({ message: '404 Project Not Found' }, 404);
     if (api === '/projects') return send(!me.access ? [] : [{ path_with_namespace: 'team/app', visibility: 'private', last_activity_at: '2026-12-16T09:00:00Z' }]);
     if (api === '/projects/team%2Fapp') return send({ id: 1, default_branch: target, permissions: { project_access: null, group_access: { access_level: me.access } } });
-    if (api === mr && req.method === 'POST') { const input = JSON.parse(body); if (state.promotion && !state.promotion.merged) return send({ message: ['Another open merge request already exists for this source branch: !13'] }, 409); state.promotion = { title: input.title, from: input.source_branch, to: input.target_branch, description: input.description, merged: false }; return send(promotionRow(), 201); }
+    if (api === mr && req.method === 'POST') { const input = JSON.parse(body); if (state.promotion && !state.promotion.merged) return send({ message: ['Another open merge request already exists for this source branch: !13'] }, 409); state.promotion = { title: input.title, from: input.source_branch, to: input.target_branch, description: input.description, merged: false }; if (!state.noChecks) state.pipelines[state.branches[input.source_branch]] ??= Date.now(); return send(promotionRow(), 201); }
+    if (api === mr && at.searchParams.get('state') === 'all') return send([row(), ...(state.promotion ? [promotionRow()] : [])]);
     if (api === mr) return send([row(), ...(state.promotion ? [promotionRow()] : [])].filter(r => r.state === 'opened'));
     if (api === `${mr}/13` && state.promotion) return send(promotionRow());
     if (api === `${mr}/13/merge` && req.method === 'PUT' && state.promotion) {
@@ -102,13 +103,16 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
       state.merged = true; state.branches[target] = sha('c'); state.pipelines[sha('c')] = Date.now();
       return send(row());
     }
-    if (api === '/projects/team%2Fapp/repository/branches') return send(Object.keys(state.branches).filter(name => name.includes(at.searchParams.get('search'))).map(name => ({ name })));
+    if (api === '/projects/team%2Fapp/repository/branches') return send(Object.keys(state.branches).filter(name => name.includes(at.searchParams.get('search') || '')).map(name => ({ name, default: name === target, protected: ['dev', 'prd', 'main'].includes(name), merged: false, commit: { id: state.branches[name], title: 'Add coupon codes', committed_date: new Date().toISOString() } })));
+    if (api === '/projects/team%2Fapp/events') return send([['ada', 'feat/coupons'], ['ada', 'dev'], ['ada', 'fix/gone'], ['sam', 'release/1.0']].map(([author_username, ref]) => ({ author_username, push_data: { ref, ref_type: 'branch' } })));
     const branch = api.match(/^\/projects\/team%2Fapp\/repository\/branches\/([^/]+)$/);
     if (branch && state.branches[decodeURIComponent(branch[1])]) return send({ commit: { id: state.branches[decodeURIComponent(branch[1])] } });
     if (api === '/projects/team%2Fapp/pipelines') {
-      const started = state.pipelines[at.searchParams.get('sha')];
+      if (!at.searchParams.has('sha')) return send(state.noChecks ? [] : [{ id: 1, ref: 'fix/cart' }, ...(state.requestChecksOnly ? [] : [{ id: 2, ref: target }])]);
+      const started = state.noChecks || (state.requestChecksOnly && at.searchParams.get('sha') === sha('c')) ? undefined : state.pipelines[at.searchParams.get('sha')];
       return send(started === undefined ? [] : [{ id: 900, status: Date.now() - started >= pipelineMs ? 'success' : 'running' }]);
     }
+    if (api === '/projects/team%2Fapp/repository/compare' && at.searchParams.get('to') === 'feat/coupons') return send({ commits: [{ id: state.branches['feat/coupons'], title: 'Add coupon codes', message: 'Add coupon codes\n\nOne per order.' }] });
     if (api === '/projects/team%2Fapp/repository/compare') return send({ commits: [{ id: sha('f'), title: `Earlier change on ${target}`, message: `Earlier change on ${target}\n\nWhy it changed.` }] });
     if (api.startsWith('/projects/team%2Fapp/repository/files/')) return send({ encoding: 'base64', content: Buffer.from('{}\n').toString('base64') });
     send({ message: '404 Not found' }, 404);

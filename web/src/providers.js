@@ -146,6 +146,37 @@ export async function listRequests(ctx, memberId, provider, repo) {
   return rows.map((row) => normalize(provider, repo, row));
 }
 
+const RECENT_MS = 14 * 86_400_000;
+
+/** Branches this person pushed lately that have no request: work that is ready to be opened. */
+export async function pushedBranches(ctx, memberId, provider, repo, login) {
+  const since = new Date(Date.now() - RECENT_MS).toISOString();
+  const get = (path, options) => api(ctx.db, ctx.cipher, ctx.config, memberId, provider, path, options);
+  const item = (branch, title, updatedAt) => ({ provider, repo, branch, title, updatedAt });
+  if (provider === 'gitlab') {
+    const base = `/projects/${enc(repo)}`;
+    const [events, branches, requests] = await Promise.all([
+      get(`${base}/events?action=pushed&after=${since.slice(0, 10)}&per_page=100`),
+      get(`${base}/repository/branches?sort=updated_desc&per_page=50`),
+      get(`${base}/merge_requests?state=all&order_by=updated_at&per_page=100`)]);
+    const mine = new Set(events.filter(x => x.author_username === login && x.push_data?.ref_type === 'branch').map(x => x.push_data.ref));
+    return branches.filter(x => mine.has(x.name) && !x.default && !x.protected && !x.merged
+      && !requests.some(r => r.source_branch === x.name && (r.state === 'opened' || r.sha === x.commit.id)))
+      .map(x => item(x.name, x.commit.title, x.commit.committed_date));
+  }
+  const [owner, name] = repo.split('/');
+  // shortcut: GitHub cannot sort branches by date, so only the first 100 are looked at. Page through them if people miss branches.
+  const { data } = await get('/graphql', { method: 'POST', body: JSON.stringify({
+    query: 'query($owner:String!,$name:String!){repository(owner:$owner,name:$name){defaultBranchRef{target{oid}} refs(refPrefix:"refs/heads/",first:100){nodes{name target{... on Commit{oid committedDate committedViaWeb messageHeadline author{user{login}}}} associatedPullRequests(last:1){nodes{state headRefOid}}}}}}',
+    variables: { owner, name } }) });
+  const tip = data?.repository?.defaultBranchRef?.target.oid;
+  return (data?.repository?.refs.nodes || []).filter(({ target, associatedPullRequests: { nodes: [request] } }) =>
+    // A commit made on GitHub itself is a merge, which is what shared branches end in.
+    target.author?.user?.login === login && !target.committedViaWeb && target.committedDate > since && target.oid !== tip
+      && !(request && (request.state === 'OPEN' || request.headRefOid === target.oid)))
+    .map(x => item(x.name, x.target.messageHeadline, x.target.committedDate));
+}
+
 export async function listRepositories(ctx, memberId, provider, page = 1) {
   const perPage = 100;
   const path = provider === 'github'
@@ -246,6 +277,26 @@ export async function checks(ctx, memberId, provider, repo, sha) {
   const state = ['success'].includes(pipeline.status) ? 'passed' : ['failed', 'canceled'].includes(pipeline.status) ? 'failed' :
     pipeline.status === 'manual' ? 'manual' : pipeline.status === 'skipped' ? 'skipped' : 'pending';
   return { state, entries: [{ name: `Pipeline #${pipeline.id}`, state, raw: pipeline.status }] };
+}
+
+/** Whether checks normally run here: on a 'request' into the branch, or on a 'push' to it. Unsure means yes. */
+export async function usesChecks(ctx, memberId, provider, repo, branch, on) {
+  const get = path => api(ctx.db, ctx.cipher, ctx.config, memberId, provider, path);
+  try {
+    if (provider === 'gitlab') {
+      const pipelines = await get(`/projects/${enc(repo)}/pipelines?per_page=100`);
+      return pipelines.some(x => (x.ref === branch) === (on === 'push'));
+    }
+    const at = `/repos/${repo}/commits/${enc(branch)}`;
+    const [runs, checkRuns, status] = await Promise.all([
+      get(`/repos/${repo}/actions/runs?event=${on === 'push' ? `push&branch=${enc(branch)}` : 'pull_request'}&per_page=1`),
+      get(`${at}/check-runs?per_page=100`), get(`${at}/status`)]);
+    // Other services, such as Vercel, check requests and branches alike.
+    return runs.total_count > 0 || checkRuns.check_runs.some(x => x.app?.slug !== 'github-actions') || status.statuses.length > 0;
+  } catch (error) {
+    if (error.status && error.status < 500 && error.status !== 401) return true;
+    throw error;
+  }
 }
 
 function checkSummary(entries) {

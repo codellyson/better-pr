@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { Provider } from './api'
 import { watchDebounced } from '@vueuse/core'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { api, messageOf, repoQuery } from './api'
 
 const props = defineProps<{
@@ -36,6 +36,11 @@ async function find() {
       searching.value = false
   }
 }
+// The chosen branch may not be among those found, and the menu only shows what is in its list.
+const choices = computed(() => {
+  const names = branches.value.filter(name => name !== props.exclude)
+  return branch.value && !search.value && !names.includes(branch.value) ? [branch.value, ...names] : names
+})
 watchDebounced(search, find, { debounce: 250 })
 watch(() => [props.provider, props.repo], () => {
   branches.value = []
@@ -48,7 +53,7 @@ watch(() => [props.provider, props.repo], () => {
     <USelectMenu
       v-model="branch"
       v-model:search-term="search"
-      :items="branches.filter(name => name !== exclude)"
+      :items="choices"
       :loading="searching"
       :disabled="disabled"
       ignore-filter

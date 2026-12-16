@@ -69,6 +69,9 @@ describe('verdict', () => {
     ['conflict', { mergeable: false, mergeStatus: 'conflict' }, false],
     ['failed checks', { checks: { state: 'failed', entries: [] } }, false],
     ['merged', { merged: true }, false],
+    ['a repository without checks', { checks: { state: 'missing', expected: false, entries: [] } }, true],
+    ['blocked while required checks run', { mergeable: false, mergeStatus: 'blocked', heldByChecks: true, checks: { state: 'pending', entries: [] } }, true],
+    ['blocked by a review, without checks', { mergeable: false, mergeStatus: 'blocked', heldByChecks: true, checks: { state: 'missing', expected: false, entries: [] } }, false],
   ])('%s', (_, extra, canShip) => expect(verdictOf(status(extra)).canShip).toBe(canShip))
 })
 

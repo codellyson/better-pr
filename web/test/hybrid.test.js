@@ -271,3 +271,41 @@ test('a new request opens from one branch into another, ready to review', async 
   assert.equal(again.status, 409);
   assert.match((await again.json()).error, /^Another open merge request already exists/);
 });
+
+test('a repository without checks merges on the second look, not after five minutes', async t => {
+  const { app, db, gitlab, desktop } = await setup(t);
+  const call = await desktop();
+  gitlab.state.noChecks = true;
+  assert.equal((await (await call(`/api/status?${request}`)).json()).checks.expected, false);
+  assert.equal((await call('/api/runs', 'POST', ship)).status, 201);
+  const step = async () => { db.exec('UPDATE runs SET next_check_at=0'); await app.due(); return { ...db.prepare('SELECT state, error FROM runs').get() }; };
+  assert.equal((await step()).state, 'waiting_source', 'checks can be seconds late');
+  for (let i = 0; i < 3; i++) await step();
+  assert.deepEqual({ ...db.prepare('SELECT state, error FROM runs').get() }, { state: 'done', error: null });
+  assert.equal(gitlab.state.merged, true);
+});
+
+test('checks that never came stop a merge, but do not turn a finished one into a failure', async t => {
+  const { app, db, gitlab, desktop } = await setup(t);
+  const call = await desktop(), step = async () => { db.exec('UPDATE runs SET next_check_at=0'); await app.due(); return db.prepare('SELECT state FROM runs ORDER BY created_at DESC, rowid DESC').get().state; };
+  const late = () => db.exec('UPDATE runs SET no_ci_since=1');
+  const pipelines = gitlab.state.pipelines;
+  gitlab.state.pipelines = {};
+  await call('/api/runs', 'POST', ship);
+  await step(); assert.equal(await step(), 'waiting_source', 'this repository has checks, so wait for them');
+  late(); assert.equal(await step(), 'failed');
+  assert.equal(gitlab.state.merged, false);
+
+  gitlab.state.pipelines = pipelines; gitlab.state.requestChecksOnly = true;
+  await call('/api/runs', 'POST', ship);
+  assert.equal(await step(), 'waiting_target');
+  await step(); assert.equal(await step(), 'done');
+});
+
+test('a pushed branch is offered until it has a request', async t => {
+  const { desktop } = await setup(t);
+  const call = await desktop(), pushed = async () => (await (await call('/api/pushed')).json()).items.map(x => x.branch);
+  assert.deepEqual(await pushed(), ['feat/coupons'], 'not shared branches, deleted ones, or other people\'s');
+  assert.equal((await call('/api/requests', 'POST', { provider: 'gitlab', repo: 'team/app', from: 'feat/coupons', to: 'dev', title: 'Coupons' })).status, 201);
+  assert.deepEqual(await pushed(), []);
+});
