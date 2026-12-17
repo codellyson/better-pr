@@ -4,7 +4,7 @@ import { createApp } from '../src/app.js';
 import { assets } from './assets.generated.js';
 
 const CONTENT_SECURITY_POLICY = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
-const contentType = name => name.endsWith('.css') ? 'text/css; charset=utf-8' : name.endsWith('.js') ? 'text/javascript; charset=utf-8' : name.endsWith('.woff2') ? 'font/woff2' : name.endsWith('.svg') ? 'image/svg+xml' : name.endsWith('.webp') ? 'image/webp' : 'text/html; charset=utf-8';
+const contentType = name => name.endsWith('.css') ? 'text/css; charset=utf-8' : name.endsWith('.js') ? 'text/javascript; charset=utf-8' : name.endsWith('.woff2') ? 'font/woff2' : name.endsWith('.svg') ? 'image/svg+xml' : name.endsWith('.webp') ? 'image/webp' : name.endsWith('.png') ? 'image/png' : name.endsWith('.txt') ? 'text/plain' : name.endsWith('.xml') ? 'application/xml' : 'text/html; charset=utf-8';
 
 function database(sql) {
   return {
@@ -88,7 +88,9 @@ export class BetterPrWorkspace extends DurableObject {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const name = url.pathname === '/' || url.pathname === '/app' ? 'index.html' : url.pathname.slice(1);
+    const signedOut = !/(?:^|;\s*)better_pr_session=/.test(request.headers.get('Cookie') || '');
+    const page = signedOut && Object.hasOwn(assets, 'index.landing.html') ? 'index.landing.html' : 'index.html';
+    const name = url.pathname === '/' || url.pathname === '/app' ? page : url.pathname.slice(1);
     if (request.method === 'GET' && Object.hasOwn(assets, name)) {
       const body = Uint8Array.from(atob(assets[name]), character => character.charCodeAt(0));
       return new Response(body, { headers: {

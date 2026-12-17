@@ -9,6 +9,13 @@ import SignInButtons from './SignInButtons.vue'
 
 useDocumentTitle('Review and merge pull requests in two clicks')
 
+// Not a `#sign-in` link: the hash holds the app's route.
+function toSignIn() {
+  const buttons = document.getElementById('sign-in')!
+  buttons.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  buttons.querySelector('button')?.focus({ preventScroll: true })
+}
+
 const steps = [
   { title: 'Read only what changed', text: 'Requests open split into docs, code and tests, so you review the part that matters first. Tick each file as you go and the count shows what is left. New commits mid-review? better-pr tells you before you merge something you have not seen.', image: groups, alt: 'A merge request split into Docs, Code and Tests, with its docs file open' },
   { title: 'Two clicks to merged', text: 'Branches you pushed wait in your inbox. Click one, press Create and merge, done. Need it on the next branch too? Pick it once, and better-pr carries the change on after the first merge lands.', image: inbox, alt: 'The better-pr inbox with a ready request and a pushed branch' },
@@ -23,7 +30,7 @@ const steps = [
         <img src="/favicon.svg" alt="" class="size-7">
         better-pr
       </span>
-      <UButton to="#sign-in" color="neutral" variant="ghost">
+      <UButton color="neutral" variant="ghost" @click="toSignIn()">
         Sign in
       </UButton>
     </header>
@@ -74,7 +81,7 @@ const steps = [
               Add the repositories you review. Open requests show up straight away, ready ones first.
             </p>
           </div>
-          <UButton to="#sign-in" size="lg">
+          <UButton size="lg" @click="toSignIn()">
             Sign in to start
           </UButton>
         </div>

@@ -15,7 +15,7 @@ async function setup(t, options) {
   const server = createServer((req, res) => app.handle(req, res));
   await new Promise(done => server.listen(0, '127.0.0.1', done));
   const base = `http://localhost:${server.address().port}`;
-  app = createApp({ db, staticFile() {}, defer() {}, env: { BASE_URL: base, GITLAB_URL: gitlab.url,
+  app = createApp({ db, staticFile(res, name) { res.writeHead(200); res.end(name); }, defer() {}, env: { BASE_URL: base, GITLAB_URL: gitlab.url,
     TOKEN_ENCRYPTION_KEY: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', GITLAB_CLIENT_ID: 'id', GITLAB_CLIENT_SECRET: 'secret' } });
   t.after(() => { server.close(); gitlab.close(); });
 
@@ -329,4 +329,13 @@ test('a request closes and reopens, but not while it is being merged', async t =
   assert.equal((await (await set(true)).json()).state, 'opened');
   assert.equal((await call('/api/runs', 'POST', ship)).status, 201);
   assert.equal((await set(false)).status, 409);
+});
+
+test('signed-out visitors get the landing page in the HTML; signed-in people get the app shell', async t => {
+  const { base, webSignIn } = await setup(t);
+  assert.equal(await (await fetch(`${base}/`)).text(), 'index.landing.html');
+  assert.equal(await (await fetch(`${base}/`, { headers: { Cookie: await webSignIn() } })).text(), 'index.html');
+  assert.equal(await (await fetch(`${base}/og.png`)).text(), 'og.png');
+  const dead = await fetch(`${base}/api/bootstrap`, { headers: { Cookie: 'better_pr_session=gone' } });
+  assert.match(dead.headers.get('set-cookie'), /better_pr_session=;.*Max-Age=0/i);
 });

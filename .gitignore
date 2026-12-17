@@ -5,3 +5,4 @@
 *.iconset/
 .impeccable/
 dist/
+dist-ssr/

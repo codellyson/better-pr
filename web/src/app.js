@@ -95,7 +95,9 @@ function runView(run, canManage = true) {
 async function route(req, res) {
   const url = new URL(req.url, config.baseURL);
   const path = url.pathname;
-  if (req.method === 'GET' && (path === '/' || path === '/app')) return staticFile(res, 'index.html');
+  // Signed-out visitors get the landing page already in the HTML, for crawlers and link previews.
+  if (req.method === 'GET' && (path === '/' || path === '/app')) return staticFile(res, readCookie(req, 'better_pr_session') ? 'index.html' : 'index.landing.html');
+  if (req.method === 'GET' && ['/og.png', '/robots.txt', '/sitemap.xml'].includes(path)) return staticFile(res, path.slice(1));
   if (req.method === 'GET' && (path.startsWith('/assets/') || path === '/favicon.svg')) return staticFile(res, path.slice(1));
   if (path === '/health' && req.method === 'GET') return send(res, 200, { ok: true });
 
@@ -196,7 +198,8 @@ async function route(req, res) {
   if (path === '/api/bootstrap' && req.method === 'GET') {
     const user = sessionFor(db, bearer(req) || readCookie(req, 'better_pr_session'));
     const providers = ['github','gitlab'].filter(p => config[p].clientId && config[p].clientSecret);
-    if (!user) return send(res, 200, { signedIn: false, providers });
+    // A dead session cookie would keep the landing page out of the HTML on every visit.
+    if (!user) return send(res, 200, { signedIn: false, providers }, readCookie(req, 'better_pr_session') ? { 'Set-Cookie': cookie('better_pr_session', '', { maxAge: 0, secure }) } : {});
     const identities = db.prepare('SELECT provider,login FROM identities WHERE member_id=?').all(user.id);
     return send(res, 200, { signedIn: true, csrf: await csrfFor(req), member: { id: user.id, name: user.name }, providers, identities,
       watches: followsOf(user), reconnect: lostAccounts(user) });

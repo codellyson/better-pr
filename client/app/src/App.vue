@@ -10,6 +10,9 @@ import SignInPage from './better-pr/SignInPage.vue'
 
 loadSession()
 
+// The server already filled the page with the landing page: keep it up while the session loads.
+const landingFirst = !!document.querySelector('#app[data-landing]')
+
 let stop: (() => void) | undefined
 watch(() => session.value?.signedIn, (signedIn) => {
   stop?.()
@@ -27,6 +30,7 @@ onScopeDispose(() => stop?.())
         </UButton>
       </template>
     </UEmpty>
+    <LandingPage v-else-if="!session && landingFirst" />
     <LoadingState v-else-if="!session" text="Opening better-pr…" class="pt-[20vh]" />
     <template v-else-if="!session.signedIn">
       <SignInPage v-if="isDesktop" />
