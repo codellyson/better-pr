@@ -2,17 +2,17 @@
 @import "@nuxt/ui";
 
 @theme static {
-  --color-leaf-50: #f4f9f1;
-  --color-leaf-100: #e6f2e0;
-  --color-leaf-200: #cde4c2;
-  --color-leaf-300: #a8cf96;
-  --color-leaf-400: #7eb267;
-  --color-leaf-500: #5b9544;
-  --color-leaf-600: #49833e;
-  --color-leaf-700: #3b6832;
-  --color-leaf-800: #31532b;
-  --color-leaf-900: #2a4526;
-  --color-leaf-950: #132611;
+  --color-bolt-50: #fffbea;
+  --color-bolt-100: #fff3c4;
+  --color-bolt-200: #ffeb9c;
+  --color-bolt-300: #ffe274;
+  --color-bolt-400: #ffd84d;
+  --color-bolt-500: #e6b50f;
+  --color-bolt-600: #c28f00;
+  --color-bolt-700: #8f6800;
+  --color-bolt-800: #6e5000;
+  --color-bolt-900: #4d3900;
+  --color-bolt-950: #2b2000;
 }
 
 /* Layers inside the page. Nuxt UI's overlays sit above all of them: #app is isolated. */
@@ -25,7 +25,8 @@
   &::-webkit-scrollbar { display: none; }
 }
 
-:root { --ui-primary: var(--ui-color-primary-600); }
+/* The logo yellow is unreadable as text on white, so light mode writes in a darker step. */
+:root { --ui-primary: var(--ui-color-primary-700); }
 
 .dark {
   color-scheme: dark;

@@ -50,7 +50,7 @@ const ready = computed(() => pushed.value.filter(item => matches(`${item.title} 
 const sections = computed(() => {
   const found = (items.value ?? [])
     .filter(item => matches(`${item.title} ${item.repo} ${item.author} ${requestMark(item.provider, item.number)}`))
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .sort((a, b) => Number(a.draft) - Number(b.draft) || b.updatedAt.localeCompare(a.updatedAt))
   return [
     { label: 'Yours', items: found.filter(isMine) },
     { label: 'Team', items: found.filter(item => !isMine(item)) },
@@ -90,27 +90,6 @@ const isShipping = (item: RequestItem) => runs.value.some(run => isActive(run) &
       </template>
     </UEmpty>
 
-    <section v-if="ready.length">
-      <h2 class="mb-2 text-sm font-semibold">
-        Pushed, no request yet <span class="font-normal text-muted tabular-nums">{{ ready.length }}</span>
-      </h2>
-      <ul class="overflow-hidden border border-default rounded-lg">
-        <li v-for="item in allPushed ? ready : ready.slice(0, 5)" :key="`${item.provider}:${item.repo}:${item.branch}`" class="border-b border-default last:border-b-0">
-          <RouterLink :to="{ path: '/new', query: { repo: `${item.provider}:${item.repo}`, from: item.branch } }" class="flex items-start gap-3 px-4 py-3 hover:bg-elevated/60">
-            <UIcon name="i-ph-git-branch-duotone" class="mt-0.5 size-4 shrink-0 text-muted" />
-            <span class="min-w-0 flex flex-1 flex-col gap-0.5">
-              <span class="break-words font-medium leading-snug">{{ item.title }}</span>
-              <span class="break-all text-xs text-muted">{{ item.repo }} · {{ item.branch }}</span>
-            </span>
-            <time :datetime="item.updatedAt" class="shrink-0 pt-0.5 text-xs text-muted">{{ formatTimeAgo(new Date(item.updatedAt), 'en') }}</time>
-          </RouterLink>
-        </li>
-      </ul>
-      <UButton v-if="ready.length > 5 && !allPushed" color="neutral" variant="link" class="mt-1" @click="allPushed = true">
-        Show all {{ ready.length }}
-      </UButton>
-    </section>
-
     <section v-for="section in sections" :key="section.label">
       <h2 class="mb-2 text-sm font-semibold">
         {{ section.label }} <span class="font-normal text-muted tabular-nums">{{ section.items.length }}</span>
@@ -138,6 +117,27 @@ const isShipping = (item: RequestItem) => runs.value.some(run => isActive(run) &
           </RouterLink>
         </li>
       </ul>
+    </section>
+
+    <section v-if="ready.length">
+      <h2 class="mb-2 text-sm font-semibold">
+        Pushed, no request yet <span class="font-normal text-muted tabular-nums">{{ ready.length }}</span>
+      </h2>
+      <ul class="overflow-hidden border border-default rounded-lg">
+        <li v-for="item in allPushed ? ready : ready.slice(0, 5)" :key="`${item.provider}:${item.repo}:${item.branch}`" class="border-b border-default last:border-b-0">
+          <RouterLink :to="{ path: '/new', query: { repo: `${item.provider}:${item.repo}`, from: item.branch } }" class="flex items-start gap-3 px-4 py-3 hover:bg-elevated/60">
+            <UIcon name="i-ph-git-branch-duotone" class="mt-0.5 size-4 shrink-0 text-muted" />
+            <span class="min-w-0 flex flex-1 flex-col gap-0.5">
+              <span class="break-words font-medium leading-snug">{{ item.title }}</span>
+              <span class="break-all text-xs text-muted">{{ item.repo }} · {{ item.branch }}</span>
+            </span>
+            <time :datetime="item.updatedAt" class="shrink-0 pt-0.5 text-xs text-muted">{{ formatTimeAgo(new Date(item.updatedAt), 'en') }}</time>
+          </RouterLink>
+        </li>
+      </ul>
+      <UButton v-if="ready.length > 5 && !allPushed" color="neutral" variant="link" class="mt-1" @click="allPushed = true">
+        Show all {{ ready.length }}
+      </UButton>
     </section>
   </main>
 </template>

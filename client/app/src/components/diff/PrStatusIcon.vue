@@ -15,7 +15,7 @@ const ICON: Record<PullRequestState, string> = {
 }
 
 const COLOR_CLASS: Record<PullRequestState, string> = {
-  open: 'text-success',
+  open: 'text-primary',
   draft: 'text-gray-500',
   closed: 'text-error',
   merged: 'text-purple-500',

@@ -30,13 +30,19 @@ export function features(flags: { llm: boolean, embed: boolean, local?: boolean 
   }
 }
 
-/** Nuxt UI with better-pr's green and Phosphor icons. Icons are bundled: the CSP blocks icon servers. */
+/** Nuxt UI with better-pr's yellow and Phosphor icons. Icons are bundled: the CSP blocks icon servers. */
 export function nuxtUI() {
   return ui({
     // `state/dark.ts` already owns the `dark` class.
     colorMode: false,
     ui: {
-      colors: { primary: 'leaf', neutral: 'neutral' },
+      colors: { primary: 'bolt', neutral: 'neutral' },
+      // Filled buttons carry the logo yellow in both modes.
+      button: {
+        compoundVariants: [
+          { color: 'primary', variant: 'solid', class: 'bg-primary-400 text-neutral-900 hover:bg-primary-300 active:bg-primary-300 disabled:bg-primary-400 aria-disabled:bg-primary-400' },
+        ],
+      },
       icons: {
         check: 'i-ph-check-bold',
         chevronDown: 'i-ph-caret-down',
