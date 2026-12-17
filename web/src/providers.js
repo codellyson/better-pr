@@ -146,20 +146,69 @@ export async function listRequests(ctx, memberId, provider, repo) {
   return rows.map((row) => normalize(provider, repo, row));
 }
 
+/**
+ * Open requests in many repositories of one provider, as { items, errors }. GitLab's free plan allows 100 calls a minute
+ * per person, so GitLab is read once per group rather than once per repository.
+ */
+export async function openRequests(ctx, memberId, provider, repos) {
+  const one = repo => listRequests(ctx, memberId, provider, repo).then(items => ({ items }), error => ({ error, repos: [repo] }));
+  let parts;
+  if (provider === 'github') parts = await Promise.all(repos.map(one));
+  else {
+    const groups = Map.groupBy(repos, repo => repo.slice(0, repo.lastIndexOf('/')));
+    parts = (await Promise.all([...groups].map(async ([group, inGroup]) => {
+      const wanted = new Set(inGroup), items = [];
+      try {
+        // shortcut: stops at 500 open requests in one group; read per repository past that.
+        for (let page = 1; page <= 5; page++) {
+          const rows = await api(ctx.db, ctx.cipher, ctx.config, memberId, provider, `/groups/${enc(group)}/merge_requests?state=opened&per_page=100&page=${page}`);
+          for (const row of rows) {
+            const repo = row.references?.full?.split('!')[0];
+            if (wanted.has(repo)) items.push(normalize(provider, repo, row));
+          }
+          if (rows.length < 100) break;
+        }
+        return [{ items }];
+      } catch (error) {
+        // A person's own namespace is not a group, and a group can hide its list from members of one project.
+        if (error.status === 404 || error.status === 403) return Promise.all(inGroup.map(one));
+        return [{ error, repos: inGroup }];
+      }
+    }))).flat();
+  }
+  return { items: parts.flatMap(x => x.items || []), errors: parts.flatMap(x => x.error ? x.repos.map(repo => ({ provider, repo, error: x.error })) : []) };
+}
+
+/** Branches this person pushed lately on GitLab, by repository, in two calls whatever the number of repositories. */
+export async function gitlabPushes(ctx, memberId) {
+  const since = new Date(Date.now() - RECENT_MS).toISOString();
+  const get = path => api(ctx.db, ctx.cipher, ctx.config, memberId, 'gitlab', path);
+  const [events, projects] = await Promise.all([get(`/events?action=pushed&after=${since.slice(0, 10)}&per_page=100`),
+    get(`/projects?membership=true&simple=true&last_activity_after=${since}&per_page=100`)]);
+  const paths = new Map(projects.map(x => [x.id, x.path_with_namespace])), found = new Map();
+  for (const event of events) {
+    const path = paths.get(event.project_id);
+    if (!path || event.push_data?.ref_type !== 'branch') continue;
+    if (!found.has(path)) found.set(path, new Set());
+    found.get(path).add(event.push_data.ref);
+  }
+  return found;
+}
+
 const RECENT_MS = 14 * 86_400_000;
 
 /** Branches this person pushed lately that have no request: work that is ready to be opened. */
-export async function pushedBranches(ctx, memberId, provider, repo, login) {
+export async function pushedBranches(ctx, memberId, provider, repo, login, pushed) {
   const since = new Date(Date.now() - RECENT_MS).toISOString();
   const get = (path, options) => api(ctx.db, ctx.cipher, ctx.config, memberId, provider, path, options);
   const item = (branch, title, updatedAt) => ({ provider, repo, branch, title, updatedAt });
   if (provider === 'gitlab') {
     const base = `/projects/${enc(repo)}`;
     const [events, branches, requests] = await Promise.all([
-      get(`${base}/events?action=pushed&after=${since.slice(0, 10)}&per_page=100`),
+      pushed ? [] : get(`${base}/events?action=pushed&after=${since.slice(0, 10)}&per_page=100`),
       get(`${base}/repository/branches?sort=updated_desc&per_page=50`),
       get(`${base}/merge_requests?state=all&order_by=updated_at&per_page=100`)]);
-    const mine = new Set(events.filter(x => x.author_username === login && x.push_data?.ref_type === 'branch').map(x => x.push_data.ref));
+    const mine = pushed || new Set(events.filter(x => x.author_username === login && x.push_data?.ref_type === 'branch').map(x => x.push_data.ref));
     return branches.filter(x => mine.has(x.name) && !x.default && !x.protected && !x.merged
       && !requests.some(r => r.source_branch === x.name && (r.state === 'opened' || r.sha === x.commit.id)))
       .map(x => item(x.name, x.commit.title, x.commit.committed_date));

@@ -82,10 +82,17 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
     const api = path.replace('/api/v4', ''), mr = '/projects/team%2Fapp/merge_requests';
     if (api === '/user') return send(me);
     if (path.includes('team%2Fapp') && !me.access) return send({ message: '404 Project Not Found' }, 404);
-    // Active projects: two in groups, one in a person's own namespace, which is not a team's.
-    if (api === '/projects' && at.searchParams.has('last_activity_after')) return send(!state.teamRepos ? [] : [
-      { path_with_namespace: 'team/app', namespace: { kind: 'group' } }, { path_with_namespace: 'team/site', namespace: { kind: 'group' } },
-      { path_with_namespace: 'ada/notes', namespace: { kind: 'user' } }]);
+    // Active projects: two in groups, one in a person's own namespace, which is not a team's. Groups only count once asked for.
+    const kind = state.teamRepos ? 'group' : 'unknown';
+    if (api === '/projects' && at.searchParams.has('last_activity_after')) return send(!me.access ? [] : [
+      { id: 1, path_with_namespace: 'team/app', namespace: { kind } }, { id: 2, path_with_namespace: 'team/site', namespace: { kind } },
+      { id: 3, path_with_namespace: `${me.username}/notes`, namespace: { kind: 'user' } }]);
+    // The signed-in person's own pushes, everywhere.
+    if (api === '/events') return send([['feat/coupons', 1], ['dev', 1], ['fix/gone', 1], ['notes-draft', 3]].filter(() => me.username === 'ada')
+      .map(([ref, project_id]) => ({ project_id, author_username: 'ada', push_data: { ref, ref_type: 'branch' } })));
+    if (api === '/groups/team/merge_requests' && state.busy) return send({ message: '429 Too Many Requests' }, 429);
+    if (api === '/groups/team/merge_requests') { state.groupReads = (state.groupReads || 0) + 1;
+      return send(!me.access ? [] : [row(), ...(state.promotion ? [promotionRow()] : [])].filter(r => r.state === 'opened').map(r => ({ ...r, references: { full: `team/app!${r.iid}` } }))); }
     if (api === '/projects') return send(!me.access ? [] : [{ path_with_namespace: 'team/app', visibility: 'private', last_activity_at: '2026-12-16T09:00:00Z' },
       { path_with_namespace: 'team/site', visibility: 'private', last_activity_at: '2026-12-01T09:00:00Z' }]);
     // A second repository with nothing open, so there is more than one to pick between.

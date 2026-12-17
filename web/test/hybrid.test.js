@@ -326,6 +326,19 @@ test('active team repositories are followed once a day, except ones the person r
   assert.equal(db.prepare('SELECT count(*) n FROM unfollows').get().n, 0, 'adding it back forgets the removal');
 });
 
+test('the inbox reads GitLab once per group, and says when GitLab is busy', async t => {
+  const { gitlab, desktop } = await setup(t);
+  const call = await desktop();
+  await call('/api/watches', 'POST', { provider: 'gitlab', repo: 'team/site' });
+  gitlab.state.groupReads = 0;
+  const inbox = await (await call('/api/requests')).json();
+  assert.deepEqual(inbox.items.map(x => `${x.repo}!${x.number}`), ['team/app!12']);
+  assert.deepEqual(inbox.errors, []);
+  assert.equal(gitlab.state.groupReads, 1, 'two repositories in one group, one call');
+  gitlab.state.busy = true;
+  assert.deepEqual((await (await call('/api/requests')).json()).errors, ['team/app: GitLab is busy, try again in a minute', 'team/site: GitLab is busy, try again in a minute']);
+});
+
 test('a pushed branch is offered until it has a request', async t => {
   const { desktop } = await setup(t);
   const call = await desktop(), pushed = async () => (await (await call('/api/pushed')).json()).items.map(x => x.branch);

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { createSession, sessionFor, createRun, transition } from './store.js';
 import { bearer, cookie, digest, randomToken, readCookie, requireSameOrigin, safeEqual, tokenCipher } from './security.js';
 import { saveAccount } from './accounts.js';
-import { accessTo, activeTeamRepositories, api, branchSHA, checks, compareBranches, createRequest, defaultBranch, exchangeCode, getFile, getRequest, getReview, listRepositories, listRequests, oauthURL, PROVIDER_NAME, providerUser, pushedBranches, searchBranches, setRequestOpen, usesChecks } from './providers.js';
+import { accessTo, activeTeamRepositories, api, branchSHA, checks, compareBranches, createRequest, defaultBranch, exchangeCode, getFile, getRequest, getReview, gitlabPushes, listRepositories, oauthURL, openRequests, PROVIDER_NAME, providerUser, pushedBranches, searchBranches, setRequestOpen, usesChecks } from './providers.js';
 import { heldByChecks, makeEngine } from './engine.js';
 import { deliveryId, verifyWebhook } from './webhooks.js';
 
@@ -250,17 +250,17 @@ async function route(req, res) {
   if (path === '/api/requests' && req.method === 'GET') {
     const watches = followsOf(user);
     const identities = new Set(db.prepare('SELECT provider FROM identities WHERE member_id=?').all(user.id).map(x => x.provider));
-    const results = await Promise.all(watches.filter(w => identities.has(w.provider)).map(async w => {
-      try { return { items: await listRequests(ctx, user.id, w.provider, w.path) }; }
-      catch (error) { return error.reconnect ? {} : { error: `${w.path}: ${error.message}` }; }
-    }));
-    return send(res, 200, { items: results.flatMap(x => x.items || []), errors: results.flatMap(x => x.error ? [x.error] : []), reconnect: lostAccounts(user), verifiedAt: Date.now() });
+    const results = await Promise.all([...identities].map(provider =>
+      openRequests(ctx, user.id, provider, watches.filter(w => w.provider === provider).map(w => w.path))));
+    const errors = results.flatMap(x => x.errors).filter(x => !x.error.reconnect).map(x => `${x.repo}: ${x.error.status === 429 ? `${PROVIDER_NAME[x.provider]} is busy, try again in a minute` : x.error.message}`);
+    return send(res, 200, { items: results.flatMap(x => x.items), errors, reconnect: lostAccounts(user), verifiedAt: Date.now() });
   }
   if (path === '/api/pushed' && req.method === 'GET') {
     const logins = new Map(db.prepare('SELECT provider,login FROM identities WHERE member_id=?').all(user.id).map(x => [x.provider, x.login]));
     // A suggestion, not a listing: a repository that fails here already says so in /api/requests.
-    const found = await Promise.all(followsOf(user).filter(w => logins.has(w.provider))
-      .map(w => pushedBranches(ctx, user.id, w.provider, w.path, logins.get(w.provider)).catch(() => [])));
+    const gitlab = logins.has('gitlab') && followsOf(user).some(w => w.provider === 'gitlab') ? await gitlabPushes(ctx, user.id).catch(() => new Map()) : new Map();
+    const found = await Promise.all(followsOf(user).filter(w => logins.has(w.provider) && (w.provider !== 'gitlab' || gitlab.has(w.path)))
+      .map(w => pushedBranches(ctx, user.id, w.provider, w.path, logins.get(w.provider), gitlab.get(w.path)).catch(() => [])));
     return send(res, 200, { items: found.flat().sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)) });
   }
   if (path === '/api/requests' && req.method === 'POST') {
