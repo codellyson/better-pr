@@ -89,6 +89,8 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
     if (path.includes('team%2Fsite')) return send([]);
     if (api === '/projects/team%2Fapp') return send({ id: 1, default_branch: target, permissions: { project_access: null, group_access: { access_level: me.access } } });
     if (api === mr && req.method === 'POST') { const input = JSON.parse(body); if (state.promotion && !state.promotion.merged) return send({ message: ['Another open merge request already exists for this source branch: !13'] }, 409); state.promotion = { title: input.title, from: input.source_branch, to: input.target_branch, description: input.description, merged: false }; if (!state.noChecks) state.pipelines[state.branches[input.source_branch]] ??= Date.now(); return send(promotionRow(), 201); }
+    // An earlier request into the target, whose commit had a pipeline unless only branches run them.
+    if (api === mr && at.searchParams.get('state') === 'merged') return send([{ iid: 11, sha: sha('7'), target_branch: target }]);
     if (api === mr && at.searchParams.get('state') === 'all') return send([row(), ...(state.promotion ? [promotionRow()] : [])]);
     if (api === mr) return send([row(), ...(state.promotion ? [promotionRow()] : [])].filter(r => r.state === 'opened'));
     if (api === `${mr}/13` && state.promotion) return send(promotionRow());
@@ -118,7 +120,11 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
       return send([['lint', 0.2], ['build', 0.45], ['unit tests', 0.7], ['e2e', 1]].map(([name, end], i, all) => ({ name, status: part >= end ? 'success' : i && part < all[i - 1][1] ? 'created' : 'running' })));
     }
     if (api === '/projects/team%2Fapp/pipelines') {
-      if (!at.searchParams.has('sha')) return send(state.noChecks ? [] : [{ id: 1, ref: 'fix/cart' }, ...(state.requestChecksOnly ? [] : [{ id: 2, ref: target }])]);
+      if (!at.searchParams.has('sha')) {
+        const rows = state.noChecks ? [] : [{ id: 1, ref: 'tmp/experiment' }, ...(state.pushChecksOnly ? [] : [{ id: 3, ref: 'fix/cart' }]), ...(state.requestChecksOnly ? [] : [{ id: 2, ref: target }])];
+        return send(rows.filter(x => !at.searchParams.has('ref') || x.ref === at.searchParams.get('ref')));
+      }
+      if (at.searchParams.get('sha') === sha('7')) return send(state.noChecks || state.pushChecksOnly ? [] : [{ id: 800, status: 'success' }]);
       const started = state.noChecks || (state.requestChecksOnly && at.searchParams.get('sha') === sha('c')) ? undefined : state.pipelines[at.searchParams.get('sha')];
       return send(started === undefined ? [] : [{ id: 900, status: Date.now() - started >= pipelineMs ? 'success' : 'running' }]);
     }

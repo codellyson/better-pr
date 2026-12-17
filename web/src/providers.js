@@ -290,8 +290,12 @@ export async function usesChecks(ctx, memberId, provider, repo, branch, on) {
   const get = path => api(ctx.db, ctx.cipher, ctx.config, memberId, provider, path);
   try {
     if (provider === 'gitlab') {
-      const pipelines = await get(`/projects/${enc(repo)}/pipelines?per_page=100`);
-      return pipelines.some(x => (x.ref === branch) === (on === 'push'));
+      if (on === 'push') return (await get(`/projects/${enc(repo)}/pipelines?ref=${enc(branch)}&per_page=1`)).length > 0;
+      // Pipelines on some other branch prove nothing: ask whether the last requests merged into this one had any.
+      const merged = await get(`/projects/${enc(repo)}/merge_requests?state=merged&target_branch=${enc(branch)}&order_by=updated_at&per_page=5`);
+      if (!merged.length) return true;
+      const found = await Promise.all(merged.map(x => get(`/projects/${enc(repo)}/pipelines?sha=${x.sha}&per_page=1`)));
+      return found.some(rows => rows.length > 0);
     }
     const at = `/repos/${repo}/commits/${enc(branch)}`;
     const [runs, checkRuns, status] = await Promise.all([

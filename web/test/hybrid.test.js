@@ -302,6 +302,17 @@ test('checks that never came stop a merge, but do not turn a finished one into a
   await step(); assert.equal(await step(), 'done');
 });
 
+test('pipelines on some other branch do not make a request wait for checks that never run on requests', async t => {
+  const { app, db, gitlab, desktop } = await setup(t);
+  const call = await desktop(), step = async () => { db.exec('UPDATE runs SET next_check_at=0'); await app.due(); return db.prepare('SELECT state FROM runs').get().state; };
+  gitlab.state.pushChecksOnly = true; delete gitlab.state.pipelines[gitlab.state.head];
+  assert.equal((await (await call(`/api/status?${request}`)).json()).checks.expected, false);
+  await call('/api/runs', 'POST', ship);
+  assert.equal(await step(), 'waiting_source', 'checks can be seconds late');
+  assert.equal(await step(), 'waiting_target');
+  assert.equal(gitlab.state.merged, true);
+});
+
 test('a pushed branch is offered until it has a request', async t => {
   const { desktop } = await setup(t);
   const call = await desktop(), pushed = async () => (await (await call('/api/pushed')).json()).items.map(x => x.branch);
