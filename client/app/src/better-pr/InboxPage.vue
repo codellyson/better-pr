@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import LoadingState from '../components/LoadingState.vue'
 import type { Provider, PushedBranch, RequestItem } from './api'
-import { computed, ref } from 'vue'
+import { useEventListener, useLocalStorage } from '@vueuse/core'
+import { computed, ref, useTemplateRef } from 'vue'
 import { useRoute } from 'vue-router'
 import PrStatusIcon from '../components/diff/PrStatusIcon.vue'
 import GithubAvatar from '../components/GithubAvatar.vue'
@@ -10,6 +11,9 @@ import { formatTimeAgo } from '../i18n/time-ago'
 import { routeForRequest } from '../source-routes'
 import { api, messageOf, reportLost, requestMark } from './api'
 import AppNav from './AppNav.vue'
+import type { InboxView } from './inbox'
+import { inView, repoKey, shortNames } from './inbox'
+import { busyKeyboard } from './keys'
 import { isActive, runs } from './runs'
 import { session } from './session'
 import IconButton from '../components/IconButton.vue'
@@ -46,10 +50,33 @@ void load()
 const watches = computed(() => session.value?.watches ?? [])
 const isMine = (item: RequestItem) => !!session.value?.identities?.some(identity => identity.provider === item.provider && identity.login === item.author)
 const matches = (text: string) => query.value.toLowerCase().split(/\s+/).every(word => text.toLowerCase().includes(word))
-const ready = computed(() => pushed.value.filter(item => matches(`${item.title} ${item.repo} ${item.branch}`)))
+/** Remembered between visits: most days are spent in one repository. */
+const picked = useLocalStorage('better-pr:inbox-repo', '')
+const view = useLocalStorage<InboxView>('better-pr:inbox-view', 'ready')
+const inRepo = (item: { provider: Provider, repo: string }) => !picked.value || repoKey(item) === picked.value
+// A repository no longer followed falls back to all of them.
+const repoButtons = computed(() => {
+  const names = shortNames(watches.value.map(watch => watch.path))
+  return watches.value.map(watch => ({ key: repoKey(watch), path: watch.path, name: names.get(watch.path)!,
+    count: (items.value ?? []).filter(item => repoKey(item) === repoKey(watch) && inView(item, view.value)).length }))
+})
+const pickedName = computed(() => repoButtons.value.find(repo => repo.key === picked.value)?.name)
+if (picked.value && !watches.value.some(watch => repoKey(watch) === picked.value))
+  picked.value = ''
+const viewTabs = computed(() => (['ready', 'drafts', 'all'] as const).map(value => ({ value, label: `${{ ready: 'Ready', drafts: 'Drafts', all: 'All' }[value]} ${(items.value ?? []).filter(item => inRepo(item) && inView(item, value)).length}` })))
+
+const search = useTemplateRef<{ inputRef: HTMLInputElement }>('search')
+useEventListener(document, 'keydown', (event: KeyboardEvent) => {
+  if (event.key === '/' && !busyKeyboard(event)) {
+    event.preventDefault()
+    search.value?.inputRef.focus()
+  }
+})
+
+const ready = computed(() => pushed.value.filter(item => inRepo(item) && matches(`${item.title} ${item.repo} ${item.branch}`)))
 const sections = computed(() => {
   const found = (items.value ?? [])
-    .filter(item => matches(`${item.title} ${item.repo} ${item.author} ${requestMark(item.provider, item.number)}`))
+    .filter(item => inRepo(item) && inView(item, view.value) && matches(`${item.title} ${item.repo} ${item.author} ${requestMark(item.provider, item.number)}`))
     .sort((a, b) => Number(a.draft) - Number(b.draft) || b.updatedAt.localeCompare(a.updatedAt))
   return [
     { label: 'Yours', items: found.filter(isMine) },
@@ -64,11 +91,27 @@ const isShipping = (item: RequestItem) => runs.value.some(run => isActive(run) &
   <AppNav />
   <main class="mx-auto max-w-5xl w-full flex flex-col gap-5 px-4 py-5">
     <div class="flex items-center gap-2">
-      <UInput v-model="query" type="search" icon="i-ph-magnifying-glass" placeholder="Search title, repository or author" class="flex-1" />
+      <UInput ref="search" v-model="query" type="search" icon="i-ph-magnifying-glass" placeholder="Search title, repository or author" class="flex-1">
+        <template v-if="!query" #trailing>
+          <UKbd value="/" />
+        </template>
+      </UInput>
       <IconButton icon="i-ph-arrows-clockwise-duotone" label="Refresh" :class="loading && 'animate-spin'" @click="load()" />
       <UButton v-if="watches.length" to="/new" icon="i-ph-plus">
         New request
       </UButton>
+    </div>
+
+    <div v-if="watches.length && items" class="flex flex-wrap items-center justify-between gap-2">
+      <nav v-if="watches.length > 1" aria-label="Repositories" class="flex flex-wrap gap-1">
+        <UButton size="sm" color="neutral" :variant="picked ? 'ghost' : 'soft'" :aria-pressed="!picked" @click="picked = ''">
+          All
+        </UButton>
+        <UButton v-for="repo in repoButtons" :key="repo.key" size="sm" color="neutral" :variant="picked === repo.key ? 'soft' : 'ghost'" :aria-pressed="picked === repo.key" :title="repo.path" @click="picked = repo.key">
+          {{ repo.name }} <span class="text-muted tabular-nums">{{ repo.count }}</span>
+        </UButton>
+      </nav>
+      <UTabs v-model="view" :items="viewTabs" :content="false" size="sm" class="ml-auto w-max" />
     </div>
 
     <p v-for="problem in problems" :key="problem" class="text-sm text-error" role="alert">
@@ -82,7 +125,7 @@ const isShipping = (item: RequestItem) => runs.value.some(run => isActive(run) &
         </UButton>
       </template>
     </UEmpty>
-    <UEmpty v-else-if="items && !sections.length && !ready.length" variant="naked" icon="i-ph-check-circle-duotone" :title="query ? 'Nothing matches that search' : 'Nothing open'" class="py-12">
+    <UEmpty v-else-if="items && !sections.length && !ready.length" variant="naked" icon="i-ph-check-circle-duotone" :title="query ? 'Nothing matches that search' : `No ${{ ready: 'ready requests', drafts: 'drafts', all: 'open requests' }[view]}${pickedName ? ` in ${pickedName}` : ''}`" class="py-12">
       <template v-if="query" #actions>
         <UButton color="neutral" variant="outline" @click="query = ''">
           Clear search

@@ -359,6 +359,13 @@ export async function mergeRequest(ctx, memberId, item, sha) {
   return { sha: row.merge_commit_sha || row.squash_commit_sha || row.sha };
 }
 
+export async function setRequestOpen(ctx, memberId, provider, repo, number, open) {
+  const [path, body] = provider === 'github'
+    ? [`/repos/${repo}/pulls/${number}`, { method: 'PATCH', body: JSON.stringify({ state: open ? 'open' : 'closed' }) }]
+    : [`/projects/${enc(repo)}/merge_requests/${number}`, { method: 'PUT', body: JSON.stringify({ state_event: open ? 'reopen' : 'close' }) }];
+  return normalize(provider, repo, await api(ctx.db, ctx.cipher, ctx.config, memberId, provider, path, body));
+}
+
 export async function findPromotion(ctx, memberId, run) {
   const rows = await listRequests(ctx, memberId, run.provider, run.repo);
   return rows.find(x => x.source === run.target && x.target === run.promote_to && x.title.includes(`[better-pr ${run.id}]`)) || null;

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { createSession, sessionFor, createRun, transition } from './store.js';
 import { bearer, cookie, digest, randomToken, readCookie, requireSameOrigin, safeEqual, tokenCipher } from './security.js';
 import { saveAccount } from './accounts.js';
-import { accessTo, api, branchSHA, checks, compareBranches, createRequest, defaultBranch, exchangeCode, getFile, getRequest, getReview, listRepositories, listRequests, oauthURL, PROVIDER_NAME, providerUser, pushedBranches, searchBranches, usesChecks } from './providers.js';
+import { accessTo, api, branchSHA, checks, compareBranches, createRequest, defaultBranch, exchangeCode, getFile, getRequest, getReview, listRepositories, listRequests, oauthURL, PROVIDER_NAME, providerUser, pushedBranches, searchBranches, setRequestOpen, usesChecks } from './providers.js';
 import { heldByChecks, makeEngine } from './engine.js';
 import { deliveryId, verifyWebhook } from './webhooks.js';
 
@@ -254,6 +254,16 @@ async function route(req, res) {
     if (!title) throw problem('Give it a title');
     const item = await createRequest(ctx, user.id, provider, repo, { from, to, title, description: String(input.description || ''), draft: input.draft === true });
     return send(res, 201, item);
+  }
+  if (path === '/api/requests' && req.method === 'PATCH') {
+    mutation(req, user);
+    const input = JSON.parse((await bodyOf(req)).toString('utf8'));
+    const { provider, repo } = input, number = Number(input.number);
+    requireRepo(provider, repo);
+    if (!Number.isSafeInteger(number) || number <= 0 || typeof input.open !== 'boolean') throw problem('Invalid request');
+    if (!input.open && db.prepare("SELECT 1 FROM runs WHERE provider=? AND repo=? AND number=? AND state NOT IN ('done','failed','stopped','needs_confirmation')").get(provider, repo, number))
+      throw problem('This request is being merged. Stop the merge first.', 409);
+    return send(res, 200, await setRequestOpen(ctx, user.id, provider, repo, number, input.open));
   }
   if ((path === '/api/review' || path === '/api/status') && req.method === 'GET') {
     const provider = url.searchParams.get('provider'), repo = url.searchParams.get('repo'), number = Number(url.searchParams.get('number'));

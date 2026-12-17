@@ -113,10 +113,10 @@ watch(() => props.descriptionVisible ? 'description' : props.groupsVisable[0], (
             class="mt-0.5 shrink-0 text-sm"
             @click="commitNav.select()"
           />
-          <component :is="isEmbedded ? 'div' : RouterLink" v-else to="/" class="mt-1 flex shrink-0">
-            <PrStatusIcon v-if="meta.pullRequest?.state" :state="meta.pullRequest.state" />
-            <UIcon v-else name="i-ph-house-line-duotone" />
-          </component>
+          <template v-else>
+            <IconButton v-if="!isEmbedded" to="/" icon="i-ph-arrow-left" label="Back to inbox (Esc)" class="mt-0.5 shrink-0 text-sm" />
+            <PrStatusIcon v-if="meta.pullRequest?.state" :state="meta.pullRequest.state" class="mt-1" />
+          </template>
           <h1 class="min-w-0 flex-1 break-words text-base font-semibold leading-snug lg:text-lg">
             <span>{{ meta.title }}</span>
             <a v-if="meta.label" :href="meta.url" target="_blank" rel="noopener" class="ml-1.5 inline-block text-sm font-normal opacity-65 lg:text-base hover:underline">{{ meta.label }}</a>

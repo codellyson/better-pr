@@ -43,6 +43,11 @@ export function nuxtUI() {
           { color: 'primary', variant: 'solid', class: 'bg-primary-400 text-neutral-900 hover:bg-primary-300 active:bg-primary-300 disabled:bg-primary-400 aria-disabled:bg-primary-400' },
         ],
       },
+      tabs: {
+        compoundVariants: [
+          { color: 'primary', variant: 'pill', class: { indicator: 'bg-primary-400', trigger: 'data-[state=active]:text-neutral-900' } },
+        ],
+      },
       icons: {
         check: 'i-ph-check-bold',
         chevronDown: 'i-ph-caret-down',

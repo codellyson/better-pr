@@ -79,6 +79,12 @@ async function act(task: () => Promise<unknown>) {
   }
 }
 
+const closed = computed(() => status.value?.state === 'closed')
+const setOpen = (open: boolean) => act(async () => {
+  await api('/api/requests', 'PATCH', { provider: props.request.provider, repo: props.request.repo, number: Number(props.request.number), open })
+  await check()
+})
+
 const stop = () => act(async () => {
   await api(`/api/runs/${run.value!.id}/stop`, 'POST')
   await loadRuns()
@@ -132,6 +138,12 @@ const TONE = { good: 'bg-success', busy: 'bg-warning', bad: 'bg-error', muted: '
             {{ error }}
           </p>
         </div>
+        <UButton v-if="closed" :loading="busy" :disabled="busy" @click="setOpen(true)">
+          Reopen
+        </UButton>
+        <UButton v-else-if="status && !status.merged" color="neutral" variant="ghost" :disabled="busy" @click="setOpen(false)">
+          Close
+        </UButton>
         <UButton v-if="outdated" :loading="store.isLoading" @click="store.refresh()">
           Show new commits
         </UButton>

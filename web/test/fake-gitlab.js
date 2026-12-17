@@ -33,7 +33,7 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
     web_url: `${url}/team/app/-/merge_requests/12`, source_branch: 'fix/cart', target_branch: target, sha: state.head,
     diff_refs: { base_sha: sha('b'), head_sha: state.head, start_sha: sha('d') }, draft: false,
     author: { username: user.username, avatar_url: null }, created_at: '2026-12-15T09:00:00Z', updated_at: '2026-12-16T09:00:00Z',
-    state: state.merged ? 'merged' : 'opened', detailed_merge_status: state.merged ? 'not_open' : state.mergeStatus,
+    state: state.merged ? 'merged' : state.closed ? 'closed' : 'opened', detailed_merge_status: state.merged ? 'not_open' : state.mergeStatus,
     merge_commit_sha: state.merged ? sha('c') : null, squash_commit_sha: null });
 
   // The request better-pr opens from the target into a second branch.
@@ -82,7 +82,11 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
     const api = path.replace('/api/v4', ''), mr = '/projects/team%2Fapp/merge_requests';
     if (api === '/user') return send(me);
     if (path.includes('team%2Fapp') && !me.access) return send({ message: '404 Project Not Found' }, 404);
-    if (api === '/projects') return send(!me.access ? [] : [{ path_with_namespace: 'team/app', visibility: 'private', last_activity_at: '2026-12-16T09:00:00Z' }]);
+    if (api === '/projects') return send(!me.access ? [] : [{ path_with_namespace: 'team/app', visibility: 'private', last_activity_at: '2026-12-16T09:00:00Z' },
+      { path_with_namespace: 'team/site', visibility: 'private', last_activity_at: '2026-12-01T09:00:00Z' }]);
+    // A second repository with nothing open, so there is more than one to pick between.
+    if (api === '/projects/team%2Fsite') return send({ id: 2, default_branch: 'main', permissions: { project_access: null, group_access: { access_level: me.access } } });
+    if (path.includes('team%2Fsite')) return send([]);
     if (api === '/projects/team%2Fapp') return send({ id: 1, default_branch: target, permissions: { project_access: null, group_access: { access_level: me.access } } });
     if (api === mr && req.method === 'POST') { const input = JSON.parse(body); if (state.promotion && !state.promotion.merged) return send({ message: ['Another open merge request already exists for this source branch: !13'] }, 409); state.promotion = { title: input.title, from: input.source_branch, to: input.target_branch, description: input.description, merged: false }; if (!state.noChecks) state.pipelines[state.branches[input.source_branch]] ??= Date.now(); return send(promotionRow(), 201); }
     if (api === mr && at.searchParams.get('state') === 'all') return send([row(), ...(state.promotion ? [promotionRow()] : [])]);
@@ -93,6 +97,7 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
       state.promotion.merged = true; state.branches[state.promotion.to] = sha('9'); state.pipelines[sha('9')] = Date.now();
       return send(promotionRow());
     }
+    if (api === `${mr}/12` && req.method === 'PUT') { state.closed = JSON.parse(body).state_event === 'close'; return send(row()); }
     if (api === `${mr}/12`) return send(row());
     if (api === `${mr}/13/diffs`) return paged(state.files);
     if (api === `${mr}/13/commits`) return paged([{ id: state.branches[state.promotion.from], title: state.promotion.title, message: state.promotion.title, author_name: 'Ada', created_at: '2026-12-15T09:00:00Z' }]);

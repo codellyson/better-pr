@@ -14,7 +14,10 @@ const items = computed(() => [
 <template>
   <header class="sticky top-0 z-nav border-b border-default bg-default px-2 sm:px-4">
     <div class="mx-auto flex h-12 w-full max-w-5xl items-center gap-0.5 sm:gap-4">
-      <span class="pl-1 font-semibold">better-pr</span>
+      <RouterLink to="/" class="flex shrink-0 items-center gap-2 pl-1 font-semibold">
+        <img src="/favicon.svg" alt="" class="size-6">
+        <span class="max-sm:sr-only">better-pr</span>
+      </RouterLink>
       <UNavigationMenu :items="items" class="flex-1" :ui="{ link: 'px-1.5 sm:px-2.5' }" aria-label="Main" />
       <NavControls />
     </div>

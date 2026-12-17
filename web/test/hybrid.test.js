@@ -320,3 +320,13 @@ test('a run says which check it is waiting for', async t => {
   assert.equal(run.state, 'waiting_source');
   assert.deepEqual(run.checks.map(x => [x.name, x.state]), [['lint', 'pending'], ['build', 'pending'], ['unit tests', 'pending'], ['e2e', 'pending']]);
 });
+
+test('a request closes and reopens, but not while it is being merged', async t => {
+  const { desktop } = await setup(t);
+  const call = await desktop(), set = open => call('/api/requests', 'PATCH', { provider: 'gitlab', repo: 'team/app', number: 12, open });
+  assert.equal((await (await set(false)).json()).state, 'closed');
+  assert.equal((await call('/api/runs', 'POST', ship)).status, 409);
+  assert.equal((await (await set(true)).json()).state, 'opened');
+  assert.equal((await call('/api/runs', 'POST', ship)).status, 201);
+  assert.equal((await set(false)).status, 409);
+});
