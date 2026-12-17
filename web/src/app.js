@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { createSession, sessionFor, createRun, transition } from './store.js';
 import { bearer, cookie, digest, randomToken, readCookie, requireSameOrigin, safeEqual, tokenCipher } from './security.js';
 import { saveAccount } from './accounts.js';
-import { accessTo, api, branchSHA, checks, compareBranches, createRequest, defaultBranch, exchangeCode, getFile, getRequest, getReview, listRepositories, listRequests, oauthURL, PROVIDER_NAME, providerUser, pushedBranches, searchBranches, setRequestOpen, usesChecks } from './providers.js';
+import { accessTo, activeTeamRepositories, api, branchSHA, checks, compareBranches, createRequest, defaultBranch, exchangeCode, getFile, getRequest, getReview, listRepositories, listRequests, oauthURL, PROVIDER_NAME, providerUser, pushedBranches, searchBranches, setRequestOpen, usesChecks } from './providers.js';
 import { heldByChecks, makeEngine } from './engine.js';
 import { deliveryId, verifyWebhook } from './webhooks.js';
 
@@ -67,6 +67,18 @@ function configured(provider) {
   if (!['github','gitlab'].includes(provider) || !config[provider].clientId || !config[provider].clientSecret)
     throw problem('This provider is not configured', 400);
   return provider;
+}
+// Once a day per account, follows the team repositories that are active, except ones this person removed.
+async function followTeams(user) {
+  const due = db.prepare('SELECT provider FROM identities WHERE member_id=? AND (teams_synced_at IS NULL OR teams_synced_at<?)').all(user.id, Date.now() - 86_400_000);
+  await Promise.all(due.map(async ({ provider }) => {
+    try {
+      for (const path of await activeTeamRepositories(ctx, user.id, provider))
+        db.prepare('INSERT OR IGNORE INTO follows SELECT ?,?,? WHERE NOT EXISTS (SELECT 1 FROM unfollows WHERE member_id=? AND provider=? AND path=?)')
+          .run(user.id, provider, path, user.id, provider, path);
+      db.prepare('UPDATE identities SET teams_synced_at=? WHERE member_id=? AND provider=?').run(Date.now(), user.id, provider);
+    } catch (error) { console.error(error); }
+  }));
 }
 function followsOf(user) { return db.prepare('SELECT provider,path FROM follows WHERE member_id=? ORDER BY path').all(user.id); }
 // Providers this person has to connect again, or for the first time, before their repositories work.
@@ -201,6 +213,7 @@ async function route(req, res) {
     // A dead session cookie would keep the landing page out of the HTML on every visit.
     if (!user) return send(res, 200, { signedIn: false, providers }, readCookie(req, 'better_pr_session') ? { 'Set-Cookie': cookie('better_pr_session', '', { maxAge: 0, secure }) } : {});
     const identities = db.prepare('SELECT provider,login FROM identities WHERE member_id=?').all(user.id);
+    await followTeams(user);
     return send(res, 200, { signedIn: true, csrf: await csrfFor(req), member: { id: user.id, name: user.name }, providers, identities,
       watches: followsOf(user), reconnect: lostAccounts(user) });
   }
@@ -224,12 +237,14 @@ async function route(req, res) {
     requireRepo(provider, repo);
     await api(db, cipher, config, user.id, provider, provider === 'github' ? `/repos/${repo}` : `/projects/${encodeURIComponent(repo)}`);
     db.prepare('INSERT OR IGNORE INTO follows VALUES(?,?,?)').run(user.id, provider, repo);
+    db.prepare('DELETE FROM unfollows WHERE member_id=? AND provider=? AND path=?').run(user.id, provider, repo);
     return send(res, 201, { provider, repo });
   }
   if (path === '/api/watches' && req.method === 'DELETE') {
     mutation(req, user);
     const input = JSON.parse((await bodyOf(req)).toString('utf8'));
     db.prepare('DELETE FROM follows WHERE member_id=? AND provider=? AND path=?').run(user.id, input.provider, input.repo);
+    db.prepare('INSERT OR IGNORE INTO unfollows VALUES(?,?,?)').run(user.id, input.provider, input.repo);
     return send(res, 200, { ok: true });
   }
   if (path === '/api/requests' && req.method === 'GET') {

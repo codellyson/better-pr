@@ -313,6 +313,19 @@ test('pipelines on some other branch do not make a request wait for checks that 
   assert.equal(gitlab.state.merged, true);
 });
 
+test('active team repositories are followed once a day, except ones the person removed', async t => {
+  const { db, gitlab, desktop } = await setup(t);
+  gitlab.state.teamRepos = true;
+  const call = await desktop();
+  const watched = async () => (await (await call('/api/bootstrap')).json()).watches.map(w => w.path);
+  assert.deepEqual(await watched(), ['team/app', 'team/site'], 'group projects, not personal ones');
+  assert.equal((await call('/api/watches', 'DELETE', { provider: 'gitlab', repo: 'team/site' })).status, 200);
+  db.exec('UPDATE identities SET teams_synced_at=0');
+  assert.deepEqual(await watched(), ['team/app'], 'a removed repository stays removed');
+  assert.equal((await call('/api/watches', 'POST', { provider: 'gitlab', repo: 'team/site' })).status, 201);
+  assert.equal(db.prepare('SELECT count(*) n FROM unfollows').get().n, 0, 'adding it back forgets the removal');
+});
+
 test('a pushed branch is offered until it has a request', async t => {
   const { desktop } = await setup(t);
   const call = await desktop(), pushed = async () => (await (await call('/api/pushed')).json()).items.map(x => x.branch);

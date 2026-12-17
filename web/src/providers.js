@@ -193,6 +193,25 @@ export async function listRepositories(ctx, memberId, provider, page = 1) {
   };
 }
 
+/** Repositories owned by a GitLab group or GitHub organization, not a person, with activity in the last `days`. */
+export async function activeTeamRepositories(ctx, memberId, provider, days = 30) {
+  const since = new Date(Date.now() - days * 86_400_000).toISOString();
+  const get = path => api(ctx.db, ctx.cipher, ctx.config, memberId, provider, path);
+  if (provider === 'gitlab') {
+    const rows = await get(`/projects?membership=true&simple=true&last_activity_after=${since}&per_page=100`);
+    return rows.filter(x => x.namespace?.kind === 'group').map(x => x.path_with_namespace);
+  }
+  const found = [];
+  // shortcut: stops after 300 repositories; enough unless someone belongs to very busy organizations.
+  for (let page = 1; page <= 3; page++) {
+    const rows = await get(`/user/repos?sort=pushed&per_page=100&page=${page}`);
+    const recent = rows.filter(x => x.pushed_at >= since);
+    found.push(...recent.filter(x => x.owner?.type === 'Organization').map(x => x.full_name));
+    if (rows.length < 100 || recent.length < rows.length) break;
+  }
+  return found;
+}
+
 export function normalize(provider, repo, row) {
   if (provider === 'github') return { provider, repo, number: row.number, title: row.title,
     url: row.html_url, source: row.head.ref, target: row.base.ref, headSHA: row.head.sha,

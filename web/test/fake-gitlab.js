@@ -82,6 +82,10 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
     const api = path.replace('/api/v4', ''), mr = '/projects/team%2Fapp/merge_requests';
     if (api === '/user') return send(me);
     if (path.includes('team%2Fapp') && !me.access) return send({ message: '404 Project Not Found' }, 404);
+    // Active projects: two in groups, one in a person's own namespace, which is not a team's.
+    if (api === '/projects' && at.searchParams.has('last_activity_after')) return send(!state.teamRepos ? [] : [
+      { path_with_namespace: 'team/app', namespace: { kind: 'group' } }, { path_with_namespace: 'team/site', namespace: { kind: 'group' } },
+      { path_with_namespace: 'ada/notes', namespace: { kind: 'user' } }]);
     if (api === '/projects') return send(!me.access ? [] : [{ path_with_namespace: 'team/app', visibility: 'private', last_activity_at: '2026-12-16T09:00:00Z' },
       { path_with_namespace: 'team/site', visibility: 'private', last_activity_at: '2026-12-01T09:00:00Z' }]);
     // A second repository with nothing open, so there is more than one to pick between.

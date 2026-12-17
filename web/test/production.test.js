@@ -8,7 +8,7 @@ test('production run merges the way the repository allows, and records it as the
   const db = openDatabase(':memory:');
   const cipher = tokenCipher('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=');
   db.prepare('INSERT INTO members VALUES(?,?,?)').run('person','Ada',Date.now());
-  db.prepare('INSERT INTO identities VALUES(?,?,?,?,?,?,?)').run('github','123','person','ada',cipher.encrypt('test-token'),null,null);
+  db.prepare('INSERT INTO identities(provider,provider_id,member_id,login,access_token,refresh_token,expires_at) VALUES(?,?,?,?,?,?,?)').run('github','123','person','ada',cipher.encrypt('test-token'),null,null);
   const run = createRun(db, { provider:'github',repo:'team/app',number:12,destination:'prod',
     target:'dev',source:'feature',title:'Fix cart',requestURL:'https://github.com/team/app/pull/12',
     memberId:'person',headSHA:'head1',devSHA:'dev0',prodSHA:'prod0',promoteTo:'prd' });

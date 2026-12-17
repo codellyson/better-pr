@@ -34,10 +34,13 @@ function moveAccount(db, provider, from, to) {
   db.prepare('UPDATE runs SET started_by=? WHERE provider=? AND started_by=?').run(to, provider, from);
   db.prepare('INSERT OR IGNORE INTO follows SELECT ?, provider, path FROM follows WHERE provider=? AND member_id=?').run(to, provider, from);
   db.prepare('DELETE FROM follows WHERE provider=? AND member_id=?').run(provider, from);
+  db.prepare('INSERT OR IGNORE INTO unfollows SELECT ?, provider, path FROM unfollows WHERE provider=? AND member_id=?').run(to, provider, from);
+  db.prepare('DELETE FROM unfollows WHERE provider=? AND member_id=?').run(provider, from);
   if (db.prepare('SELECT 1 FROM identities WHERE member_id=?').get(from)) return;
   // Nothing signs in as `from` any more. Old runs through an account it had replaced still need a person.
   db.prepare('UPDATE runs SET started_by=? WHERE started_by=?').run(to, from);
   db.prepare('DELETE FROM follows WHERE member_id=?').run(from);
+  db.prepare('DELETE FROM unfollows WHERE member_id=?').run(from);
   db.prepare('DELETE FROM sessions WHERE member_id=?').run(from);
   db.prepare('DELETE FROM members WHERE id=?').run(from);
 }

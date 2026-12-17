@@ -24,6 +24,11 @@ const SCHEMA = `
       member_id TEXT NOT NULL REFERENCES members(id), provider TEXT NOT NULL CHECK(provider IN ('github','gitlab')),
       path TEXT NOT NULL, PRIMARY KEY(member_id, provider, path)
     );
+    -- Repositories someone removed, so adding team repositories again leaves them out.
+    CREATE TABLE IF NOT EXISTS unfollows (
+      member_id TEXT NOT NULL REFERENCES members(id), provider TEXT NOT NULL,
+      path TEXT NOT NULL, PRIMARY KEY(member_id, provider, path)
+    );
     -- expected_dev_sha and expected_prod_sha are the heads of target and promote_to, whatever those are called.
     CREATE TABLE IF NOT EXISTS runs (
       id TEXT PRIMARY KEY, provider TEXT NOT NULL, repo TEXT NOT NULL, number INTEGER NOT NULL,
@@ -65,5 +70,6 @@ export function migrate(db) {
     db.exec("UPDATE runs SET promote_to='prd' WHERE destination='prod'");
   }
   if (!columns('runs').includes('checks')) db.exec('ALTER TABLE runs ADD COLUMN checks TEXT');
+  if (!columns('identities').includes('teams_synced_at')) db.exec('ALTER TABLE identities ADD COLUMN teams_synced_at INTEGER');
   if (columns('members').includes('role')) db.exec('ALTER TABLE members DROP COLUMN role');
 }
