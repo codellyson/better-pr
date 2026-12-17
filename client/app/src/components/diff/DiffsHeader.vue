@@ -113,10 +113,11 @@ watch(() => props.descriptionVisible ? 'description' : props.groupsVisable[0], (
             class="mt-0.5 shrink-0 text-sm"
             @click="commitNav.select()"
           />
-          <template v-else>
-            <IconButton v-if="!isEmbedded" to="/" icon="i-ph-arrow-left" label="Back to inbox (Esc)" class="mt-0.5 shrink-0 text-sm" />
-            <PrStatusIcon v-if="meta.pullRequest?.state" :state="meta.pullRequest.state" class="mt-1" />
-          </template>
+          <!-- One title line tall, so both sit centred on the title's first line even when it wraps. -->
+          <div v-else class="flex h-[1lh] shrink-0 items-center gap-1 text-base leading-snug lg:text-lg">
+            <IconButton v-if="!isEmbedded" to="/" icon="i-ph-arrow-left" label="Back to inbox (Esc)" compact class="-ml-1" />
+            <PrStatusIcon v-if="meta.pullRequest?.state" :state="meta.pullRequest.state" />
+          </div>
           <h1 class="min-w-0 flex-1 break-words text-base font-semibold leading-snug lg:text-lg">
             <span>{{ meta.title }}</span>
             <a v-if="meta.label" :href="meta.url" target="_blank" rel="noopener" class="ml-1.5 inline-block text-sm font-normal opacity-65 lg:text-base hover:underline">{{ meta.label }}</a>
