@@ -4,6 +4,8 @@ import { onScopeDispose, watch } from 'vue'
 import { watchRuns } from './better-pr/runs'
 import { loadSession, session, sessionError } from './better-pr/session'
 import AccountNotice from './better-pr/AccountNotice.vue'
+import { isDesktop } from './better-pr/desktop'
+import LandingPage from './better-pr/LandingPage.vue'
 import SignInPage from './better-pr/SignInPage.vue'
 
 loadSession()
@@ -26,7 +28,10 @@ onScopeDispose(() => stop?.())
       </template>
     </UEmpty>
     <LoadingState v-else-if="!session" text="Opening better-pr…" class="pt-[20vh]" />
-    <SignInPage v-else-if="!session.signedIn" />
+    <template v-else-if="!session.signedIn">
+      <SignInPage v-if="isDesktop" />
+      <LandingPage v-else />
+    </template>
     <template v-else>
       <AccountNotice />
       <!-- Keyed by path: going from one request to the next remounts the page and its store. -->
