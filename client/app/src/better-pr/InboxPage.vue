@@ -107,8 +107,8 @@ const isShipping = (item: RequestItem) => runs.value.some(run => isActive(run) &
 
 <template>
   <AppNav />
-  <div class="page flex items-start gap-6 py-6 lg:gap-8">
-    <aside v-if="watches.length && items" class="sticky top-18 max-h-[calc(100dvh-6rem)] w-48 shrink-0 lg:w-56 overflow-y-auto max-md:hidden">
+  <div class="page flex items-start gap-4 lg:gap-6">
+    <aside v-if="watches.length && items" class="sticky top-[calc(3rem+1px)] h-[calc(100dvh-3rem-1px)] w-52 shrink-0 overflow-y-auto border-r border-default py-6 pr-4 lg:w-62 lg:pr-6 max-md:hidden">
       <nav aria-label="Filter requests" class="flex flex-col gap-6">
         <SidebarChoice :choice="everything" :picked="!picked" @pick="picked = ''" />
         <section v-for="group in groups" :key="group.label" class="flex flex-col">
@@ -122,7 +122,7 @@ const isShipping = (item: RequestItem) => runs.value.some(run => isActive(run) &
         </section>
       </nav>
     </aside>
-    <main class="min-w-0 flex flex-1 flex-col gap-6">
+    <main class="min-w-0 flex flex-1 flex-col gap-6 py-6">
       <div class="flex flex-col gap-3">
         <div class="flex items-center gap-2">
           <h1 class="mr-auto flex min-h-8 items-center text-lg font-semibold" :class="{ 'max-md:sr-only': watches.length && items && !query }">
