@@ -1,3 +1,5 @@
+mod notify;
+
 use std::{sync::Mutex, time::Duration};
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -5,8 +7,8 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager, State, Url, WindowEvent};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_deep_link::DeepLinkExt;
-use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
 /// Set BETTER_PR_SERVER when building to point the app at another better-pr server.
@@ -94,9 +96,25 @@ fn sign_out(shell: State<'_, Shell>) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn notify(app: AppHandle, title: String, body: String) -> Result<(), String> {
-    app.notification().builder().title(title).body(body).show().map_err(text)
+fn opens_at_login(app: AppHandle) -> Result<bool, String> {
+    app.autolaunch().is_enabled().map_err(text)
 }
+
+#[tauri::command]
+fn set_opens_at_login(app: AppHandle, on: bool) -> Result<(), String> {
+    let login = app.autolaunch();
+    if on { login.enable() } else { login.disable() }.map_err(text)
+}
+
+fn show(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// How the login item starts the app: running, with its window closed.
+const IN_BACKGROUND: &str = "--in-background";
 
 fn challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(verifier))
@@ -148,10 +166,7 @@ fn open_link(app: &AppHandle, url: &Url) {
             Ok(code) => finish_sign_in(&app, code, verifier).await,
             Err(reason) => Err(reason),
         };
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.show();
-            let _ = window.set_focus();
-        }
+        show(&app);
         let _ = app.emit("sign-in", result.err());
     });
 }
@@ -161,13 +176,17 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_deep_link::init())
-        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![IN_BACKGROUND])))
         .manage(Shell {
             http: reqwest::Client::builder().timeout(Duration::from_secs(60)).build().expect("http client"),
             token: Mutex::new(keychain().and_then(|entry| entry.get_password().map_err(text)).ok()),
             verifier: Mutex::new(None),
         })
         .setup(|app| {
+            if !std::env::args().any(|arg| arg == IN_BACKGROUND) {
+                show(app.handle());
+            }
+            notify::listen(app.handle().clone());
             let handle = app.handle().clone();
             app.deep_link().on_open_url(move |event| event.urls().iter().for_each(|url| open_link(&handle, url)));
             Ok(())
@@ -179,15 +198,12 @@ pub fn run() {
                 let _ = window.hide();
             }
         })
-        .invoke_handler(tauri::generate_handler![api, sign_in, cancel_sign_in, sign_out, notify])
+        .invoke_handler(tauri::generate_handler![api, sign_in, cancel_sign_in, sign_out, notify::may_notify, notify::notify, opens_at_login, set_opens_at_login])
         .build(tauri::generate_context!())
         .expect("error while running better-pr")
         .run(|app, event| {
             if let tauri::RunEvent::Reopen { .. } = event {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
+                show(app);
             }
         });
 }

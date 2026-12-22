@@ -1,21 +1,38 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import IconButton from '../components/IconButton.vue'
 import { formatTimeAgo } from '../i18n/time-ago'
-import { isDesktop } from './desktop'
-import { notices, popups, popupsBlocked, setPopups, unread } from './notices'
+import { messageOf } from './api'
+import { desktopOpensAtLogin, desktopSetOpensAtLogin, isDesktop } from './desktop'
+import { markRead, notices, popups, popupsBlocked, setPopups, unread } from './notices'
 
 const open = ref(false)
 const blocked = ref(popupsBlocked())
-async function toggle(on: boolean) {
-  await setPopups(on)
+const problem = ref<string>()
+const switching = ref(false)
+async function change(task: () => Promise<void>) {
+  switching.value = true
+  problem.value = undefined
+  try {
+    await task()
+  }
+  catch (error) {
+    problem.value = `That did not work: ${messageOf(error)}`
+  }
   blocked.value = popupsBlocked()
+  switching.value = false
 }
-function markAll() {
-  notices.value = notices.value.map(notice => ({ ...notice, read: true }))
+// macOS or the browser may have been told otherwise since.
+watch(open, () => blocked.value = popupsBlocked())
+const atLogin = ref(false)
+if (isDesktop)
+  void desktopOpensAtLogin().then(on => atLogin.value = on, () => {})
+async function setAtLogin(on: boolean) {
+  await desktopSetOpensAtLogin(on)
+  atLogin.value = on
 }
 function follow(id: string) {
-  notices.value = notices.value.map(notice => notice.id === id ? { ...notice, read: true } : notice)
+  markRead(id)
   open.value = false
 }
 </script>
@@ -30,13 +47,13 @@ function follow(id: string) {
         <h2 class="text-sm font-semibold">
           Notifications
         </h2>
-        <UButton color="neutral" variant="ghost" size="xs" :disabled="!unread" @click="markAll()">
+        <UButton color="neutral" variant="ghost" size="xs" :disabled="!unread" @click="markRead()">
           Mark all read
         </UButton>
       </div>
       <ul v-if="notices.length" class="max-h-96 overflow-y-auto">
         <li v-for="notice in notices" :key="notice.id" class="border-b border-default last:border-b-0">
-          <RouterLink :to="notice.to" class="flex items-start gap-2.5 px-4 py-2.5 hover:bg-elevated/60" @click="follow(notice.id)">
+          <RouterLink :to="notice.path" class="flex items-start gap-2.5 px-4 py-2.5 hover:bg-elevated/60" @click="follow(notice.id)">
             <span class="mt-1.5 size-2 shrink-0 rounded-full" :class="!notice.read && 'bg-primary'">
               <span v-if="!notice.read" class="sr-only">Unread</span>
             </span>
@@ -51,9 +68,13 @@ function follow(id: string) {
       <p v-else class="px-4 py-6 text-center text-sm text-muted">
         Nothing yet. New requests, comments, approvals and merges show up here.
       </p>
-      <div class="border-t border-default px-4 py-3">
-        <USwitch :model-value="popups && !blocked" :disabled="blocked" :label="isDesktop ? 'Show on this Mac' : 'Show on this computer'"
-          :description="blocked ? 'Your browser blocks these. Allow notifications for this site in its settings.' : isDesktop ? undefined : 'Works while a better-pr tab is open.'" @update:model-value="toggle" />
+      <div class="flex flex-col gap-3 border-t border-default px-4 py-3">
+        <USwitch :model-value="popups && !blocked" :disabled="!!blocked" :loading="switching" :label="isDesktop ? 'Show on this Mac' : 'Show on this computer'"
+          :description="blocked ?? (isDesktop ? undefined : 'Also when better-pr is closed, while your browser is running.')" @update:model-value="(on: boolean) => change(() => setPopups(on))" />
+        <USwitch v-if="isDesktop" :model-value="atLogin" :loading="switching" label="Open at login" description="Starts in the background, so nothing is missed." @update:model-value="(on: boolean) => change(() => setAtLogin(on))" />
+        <p v-if="problem" class="text-xs text-error" role="alert">
+          {{ problem }}
+        </p>
       </div>
     </template>
   </UPopover>

@@ -5,6 +5,8 @@ import { saveAccount } from './accounts.js';
 import { accessTo, activeTeamRepositories, api, branchSHA, checks, compareBranches, createRequest, defaultBranch, exchangeCode, getFile, getRequest, getReview, gitlabPushes, listRepositories, oauthURL, openRequests, PROVIDER_NAME, providerUser, pushedBranches, searchBranches, setRequestOpen, usesChecks } from './providers.js';
 import { changeDiscussion, getDiscussion } from './discussion.js';
 import { heldByChecks, makeEngine } from './engine.js';
+import { makeWatcher } from './notices.js';
+import { validSubscription, vapidKeys } from './webpush.js';
 import { deliveryId, verifyWebhook } from './webhooks.js';
 
 export function createApp({ db, env, staticFile, defer = task => queueMicrotask(task) }) {
@@ -17,7 +19,8 @@ export function createApp({ db, env, staticFile, defer = task => queueMicrotask(
   if (new URL(config.baseURL).protocol !== 'https:' && new URL(config.baseURL).hostname !== 'localhost') throw new Error('Hosted BASE_URL must use HTTPS');
   const cipher = tokenCipher(env.TOKEN_ENCRYPTION_KEY);
   const ctx = { db, cipher, config, access: new Map() };
-  const engine = makeEngine(ctx);
+  const watcher = makeWatcher(ctx);
+  const engine = makeEngine(ctx, watcher.ended);
   const secure = new URL(config.baseURL).protocol === 'https:';
 
 function send(res, status, value, headers = {}) {
@@ -46,6 +49,7 @@ function member(req) {
   if (!result) throw Object.assign(problem('Sign in to continue', 401), { signedOut: true });
   return result;
 }
+const sessionHash = req => digest(bearer(req) || readCookie(req, 'better_pr_session') || '');
 function mutation(req, user) {
   // member() already resolved the session from this header, so there is no ambient cookie to forge.
   if (bearer(req)) return;
@@ -110,7 +114,7 @@ async function route(req, res) {
   const path = url.pathname;
   // Signed-out visitors get the landing page already in the HTML, for crawlers and link previews.
   if (req.method === 'GET' && (path === '/' || path === '/app')) return staticFile(res, readCookie(req, 'better_pr_session') ? 'index.html' : 'index.landing.html');
-  if (req.method === 'GET' && ['/og.png', '/robots.txt', '/sitemap.xml'].includes(path)) return staticFile(res, path.slice(1));
+  if (req.method === 'GET' && ['/og.png', '/icon.png', '/sw.js', '/robots.txt', '/sitemap.xml'].includes(path)) return staticFile(res, path.slice(1));
   if (req.method === 'GET' && (path.startsWith('/assets/') || path === '/favicon.svg')) return staticFile(res, path.slice(1));
   if (path === '/health' && req.method === 'GET') return send(res, 200, { ok: true });
 
@@ -125,7 +129,8 @@ async function route(req, res) {
       const repo = provider === 'github' ? payload.repository?.full_name : payload.project?.path_with_namespace;
       if (repo) db.prepare("UPDATE runs SET next_check_at=? WHERE provider=? AND repo=? AND state NOT IN ('done','failed','stopped','needs_confirmation')")
         .run(Date.now(), provider, repo);
-      defer(() => engine.due().catch(console.error));
+      if (repo) watcher.changed(provider, repo);
+      defer(() => due().catch(console.error));
     }
     return send(res, 202, { accepted: true });
   }
@@ -214,9 +219,12 @@ async function route(req, res) {
     // A dead session cookie would keep the landing page out of the HTML on every visit.
     if (!user) return send(res, 200, { signedIn: false, providers }, readCookie(req, 'better_pr_session') ? { 'Set-Cookie': cookie('better_pr_session', '', { maxAge: 0, secure }) } : {});
     const identities = db.prepare('SELECT provider,login FROM identities WHERE member_id=?').all(user.id);
+    // Each visit starts the two weeks again: notifications last as long as the session does.
+    db.prepare('UPDATE sessions SET expires_at=? WHERE token_hash=?').run(Date.now() + 14 * 86_400_000, sessionHash(req));
+    const renewed = bearer(req) ? {} : { 'Set-Cookie': ['better_pr_session', 'better_pr_csrf'].filter(name => readCookie(req, name)).map(name => cookie(name, readCookie(req, name), { secure })) };
     await followTeams(user);
     return send(res, 200, { signedIn: true, csrf: await csrfFor(req), member: { id: user.id, name: user.name }, providers, identities,
-      watches: followsOf(user), reconnect: lostAccounts(user) });
+      watches: followsOf(user), reconnect: lostAccounts(user) }, renewed);
   }
   const user = member(req);
   if (path === '/api/repositories' && req.method === 'GET') {
@@ -228,8 +236,37 @@ async function route(req, res) {
   }
   if (path === '/api/signout' && req.method === 'POST') {
     mutation(req, user);
-    db.prepare('DELETE FROM sessions WHERE token_hash=?').run(digest(bearer(req) || readCookie(req, 'better_pr_session')));
+    db.prepare('DELETE FROM push_subscriptions WHERE session_hash=?').run(sessionHash(req));
+    db.prepare('DELETE FROM sessions WHERE token_hash=?').run(sessionHash(req));
     return send(res, 200, { ok: true }, { 'Set-Cookie': [cookie('better_pr_session', '', { maxAge: 0, secure }), cookie('better_pr_csrf', '', { maxAge: 0, secure })] });
+  }
+  if (path === '/api/notices' && req.method === 'GET') {
+    watcher.seen(user.id);
+    defer(() => due().catch(console.error));
+    return send(res, 200, { items: db.prepare('SELECT id,at,found_at AS foundAt,title,body,path,read FROM notices WHERE member_id=? ORDER BY at DESC LIMIT 50').all(user.id) });
+  }
+  if (path === '/api/notices/read' && req.method === 'POST') {
+    mutation(req, user);
+    const { id } = JSON.parse((await bodyOf(req)).toString('utf8'));
+    if (id) db.prepare('UPDATE notices SET read=1 WHERE member_id=? AND id=?').run(user.id, String(id));
+    else db.prepare('UPDATE notices SET read=1 WHERE member_id=?').run(user.id);
+    return send(res, 200, { ok: true });
+  }
+  if (path === '/api/push' && req.method === 'GET') return send(res, 200, { key: (await vapidKeys(ctx)).publicKey });
+  if (path === '/api/push' && ['POST', 'DELETE'].includes(req.method)) {
+    mutation(req, user);
+    const input = JSON.parse((await bodyOf(req)).toString('utf8'));
+    if (req.method === 'DELETE') {
+      db.prepare('DELETE FROM push_subscriptions WHERE endpoint=? AND member_id=?').run(String(input.endpoint), user.id);
+      return send(res, 200, { ok: true });
+    }
+    if (!validSubscription(input)) throw problem('This browser gave no usable push address');
+    // Only that browser knows its address, so whoever is signed in there now is who it belongs to.
+    const known = db.prepare('SELECT member_id FROM push_subscriptions WHERE endpoint=?').get(input.endpoint)?.member_id === user.id;
+    db.prepare('INSERT OR REPLACE INTO push_subscriptions(endpoint,member_id,session_hash,p256dh,auth) VALUES(?,?,?,?,?)').run(input.endpoint, user.id, sessionHash(req), input.p256dh, input.auth);
+    watcher.seen(user.id);
+    if (!known) defer(() => watcher.push(user.id, [{ id: 'hello', title: 'Notifications are on', body: 'You will hear about new requests, comments, approvals and merges.', path: '/' }], input.endpoint).catch(console.error));
+    return send(res, 200, { ok: true });
   }
   if (path === '/api/watches' && req.method === 'POST') {
     mutation(req, user);
@@ -282,7 +319,9 @@ async function route(req, res) {
     if (!Number.isSafeInteger(number) || number <= 0 || typeof input.open !== 'boolean') throw problem('Invalid request');
     if (!input.open && db.prepare("SELECT 1 FROM runs WHERE provider=? AND repo=? AND number=? AND state NOT IN ('done','failed','stopped','needs_confirmation')").get(provider, repo, number))
       throw problem('This request is being merged. Stop the merge first.', 409);
-    return send(res, 200, await setRequestOpen(ctx, user.id, provider, repo, number, input.open));
+    const changed = await setRequestOpen(ctx, user.id, provider, repo, number, input.open);
+    if (!input.open) watcher.forget(user.id, { provider, repo, number });
+    return send(res, 200, changed);
   }
   if ((path === '/api/review' || path === '/api/status') && req.method === 'GET') {
     const provider = url.searchParams.get('provider'), repo = url.searchParams.get('repo'), number = Number(url.searchParams.get('number'));
@@ -460,8 +499,15 @@ async function csrfFor(req) {
   return token && user && safeEqual(digest(token), user.csrf_hash) ? token : null;
 }
 
+  const due = () => Promise.all([engine.due(), watcher.due()]);
+
   return {
-    due: () => engine.due(),
+    due,
+    /** When `due` next has something to do, or null. */
+    nextDue() {
+      const run = db.prepare("SELECT MIN(next_check_at) AS at FROM runs WHERE state NOT IN ('done','failed','stopped','needs_confirmation')").get()?.at;
+      return [run, watcher.nextDue()].filter(at => at != null).reduce((a, b) => a == null ? b : Math.min(a, b), null);
+    },
     forgetAccess: () => ctx.access.clear(),
     async handle(req, res) {
       try { await route(req, res); }

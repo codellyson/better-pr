@@ -21,7 +21,8 @@ export function gate(item, check) {
   return null;
 }
 
-export function makeEngine(ctx) {
+/** `ended` hears about each run that reached its end by itself. */
+export function makeEngine(ctx, ended = () => {}) {
   const busy = new Set(), misses = new Map();
   async function process(run) {
     if (terminal.has(run.state) || busy.has(run.id)) return;
@@ -42,7 +43,11 @@ export function makeEngine(ctx) {
         ? `Authorization lost. ${error.message} Reconnect the shipping account.`
         : `Could not verify or advance the run: ${error.message}`;
       transition(ctx.db, run.id, 'failed', message, { outcome: 'failed', error: message });
-    } finally { busy.delete(run.id); }
+    } finally {
+      busy.delete(run.id);
+      const after = ctx.db.prepare('SELECT * FROM runs WHERE id=?').get(run.id);
+      if (terminal.has(after.state)) await Promise.resolve(ended(after)).catch(console.error);
+    }
   }
   async function due() {
     const rows = ctx.db.prepare("SELECT * FROM runs WHERE state NOT IN ('done','failed','stopped','needs_confirmation') AND next_check_at<=? ORDER BY next_check_at LIMIT 20").all(Date.now());

@@ -2,6 +2,7 @@ import type { Provider, RequestItem } from './api'
 import { shallowRef } from 'vue'
 import { api, messageOf, reportLost, setCsrf, whenSignedOut } from './api'
 import { desktopSignOut, isDesktop } from './desktop'
+import { stopPush } from './notices'
 
 export interface Session {
   signedIn: boolean
@@ -35,6 +36,7 @@ export async function loadSession(): Promise<void> {
 whenSignedOut(() => void loadSession())
 
 export async function signOut(): Promise<void> {
+  await stopPush().catch(() => {})
   await api('/api/signout', 'POST')
   if (isDesktop)
     await desktopSignOut()

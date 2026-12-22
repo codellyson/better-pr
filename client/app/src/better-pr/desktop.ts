@@ -18,8 +18,26 @@ export function desktopCancelSignIn(): Promise<void> {
   return invoke('cancel_sign_in')
 }
 
-export function desktopNotify(title: string, body: string): Promise<void> {
-  return invoke('notify', { title, body })
+/** Asks the person the first time. Afterwards it only says what they chose. */
+export function desktopMayNotify(): Promise<boolean> {
+  return invoke('may_notify')
+}
+
+export function desktopNotify(notice: { id: string, title: string, body: string, path: string }): Promise<void> {
+  return invoke('notify', { id: notice.id, title: notice.title, body: notice.body, path: notice.path })
+}
+
+/** Fires with the page of a notification someone clicked. */
+export function onDesktopOpen(handler: (path: string) => void): Promise<() => void> {
+  return listen<string>('open', event => handler(event.payload))
+}
+
+export function desktopOpensAtLogin(): Promise<boolean> {
+  return invoke('opens_at_login')
+}
+
+export function desktopSetOpensAtLogin(on: boolean): Promise<void> {
+  return invoke('set_opens_at_login', { on })
 }
 
 export function desktopSignOut(): Promise<void> {

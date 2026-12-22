@@ -69,8 +69,8 @@ export class BetterPrWorkspace extends DurableObject {
   }
 
   scheduleAlarm() {
-    const next = this.db.prepare("SELECT MIN(next_check_at) AS next_check_at FROM runs WHERE state NOT IN ('done','failed','stopped','needs_confirmation')").get()?.next_check_at;
-    if (next != null) this.ctx.storage.setAlarm(Math.max(Date.now() + 1_000, Math.min(next, Date.now() + 15_000)));
+    const next = this.app.nextDue();
+    if (next != null) this.ctx.storage.setAlarm(Math.max(Date.now() + 1_000, next));
   }
 
   async fetch(request) {

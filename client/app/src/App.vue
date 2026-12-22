@@ -2,6 +2,8 @@
 import LoadingState from './components/LoadingState.vue'
 import { onScopeDispose, watch } from 'vue'
 import { watchForNews } from './better-pr/notices'
+import { poll } from './better-pr/poll'
+import { loadRequests } from './better-pr/requests'
 import { watchRuns } from './better-pr/runs'
 import { loadSession, session, sessionError } from './better-pr/session'
 import AccountNotice from './better-pr/AccountNotice.vue'
@@ -19,7 +21,7 @@ watch(() => session.value?.signedIn, (signedIn) => {
   stop?.()
   if (!signedIn)
     return void (stop = undefined)
-  const stops = [watchRuns(), watchForNews()]
+  const stops = [watchRuns(), watchForNews(), poll(async () => void await loadRequests(), () => 60_000).stop]
   stop = () => stops.forEach(end => end())
 }, { immediate: true })
 onScopeDispose(() => stop?.())

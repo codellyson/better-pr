@@ -50,7 +50,20 @@ const SCHEMA = `
     CREATE TABLE IF NOT EXISTS webhook_deliveries (
       provider TEXT NOT NULL, delivery_id TEXT NOT NULL, received_at INTEGER NOT NULL,
       PRIMARY KEY(provider, delivery_id)
-    );`;
+    );
+    -- What each person was told, and how far better-pr had looked on their behalf.
+    CREATE TABLE IF NOT EXISTS notices (
+      member_id TEXT NOT NULL REFERENCES members(id), id TEXT NOT NULL, at INTEGER NOT NULL, found_at INTEGER NOT NULL,
+      title TEXT NOT NULL, body TEXT NOT NULL, path TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(member_id, id)
+    );
+    CREATE TABLE IF NOT EXISTS watchers (
+      member_id TEXT PRIMARY KEY REFERENCES members(id), seen_at INTEGER NOT NULL, looked_at INTEGER NOT NULL, known TEXT
+    );
+    -- Browsers to push to, each only for as long as the session that asked for it.
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+      endpoint TEXT PRIMARY KEY, member_id TEXT NOT NULL REFERENCES members(id), session_hash TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);`;
 
 /** Creates the tables, and moves a database from when better-pr had invitations, roles and one shared repository list. */
 export function migrate(db) {
