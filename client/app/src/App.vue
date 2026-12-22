@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import LoadingState from './components/LoadingState.vue'
 import { onScopeDispose, watch } from 'vue'
+import { watchForNews } from './better-pr/notices'
 import { watchRuns } from './better-pr/runs'
 import { loadSession, session, sessionError } from './better-pr/session'
 import AccountNotice from './better-pr/AccountNotice.vue'
@@ -16,7 +17,10 @@ const landingFirst = !!document.querySelector('#app[data-landing]')
 let stop: (() => void) | undefined
 watch(() => session.value?.signedIn, (signedIn) => {
   stop?.()
-  stop = signedIn ? watchRuns() : undefined
+  if (!signedIn)
+    return void (stop = undefined)
+  const stops = [watchRuns(), watchForNews()]
+  stop = () => stops.forEach(end => end())
 }, { immediate: true })
 onScopeDispose(() => stop?.())
 </script>

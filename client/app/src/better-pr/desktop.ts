@@ -18,6 +18,10 @@ export function desktopCancelSignIn(): Promise<void> {
   return invoke('cancel_sign_in')
 }
 
+export function desktopNotify(title: string, body: string): Promise<void> {
+  return invoke('notify', { title, body })
+}
+
 export function desktopSignOut(): Promise<void> {
   return invoke('sign_out')
 }

@@ -1,69 +1,79 @@
 <script setup lang="ts">
-import LoadingState from '../components/LoadingState.vue'
-import type { Provider, PushedBranch, RequestItem } from './api'
+import type { InboxView } from './inbox'
+import type { PushedBranch, RequestItem } from './api'
 import { useEventListener, useLocalStorage } from '@vueuse/core'
 import { computed, ref, useTemplateRef } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import PrStatusIcon from '../components/diff/PrStatusIcon.vue'
 import GithubAvatar from '../components/GithubAvatar.vue'
+import IconButton from '../components/IconButton.vue'
+import LoadingState from '../components/LoadingState.vue'
 import { useDocumentTitle } from '../composables/useDocumentTitle'
 import { formatTimeAgo } from '../i18n/time-ago'
 import { routeForRequest } from '../source-routes'
-import { api, messageOf, reportLost, requestMark } from './api'
+import { api, requestMark } from './api'
 import AppNav from './AppNav.vue'
-import type { InboxView } from './inbox'
-import { inView, repoKey, shortNames } from './inbox'
+import { inView, linkedRequest, personKey, repoKey, shortNames } from './inbox'
 import { busyKeyboard } from './keys'
+import { loadRequests, requestProblems as problems, requests as items, requestsLoading as loading } from './requests'
 import { isActive, runs } from './runs'
-import { session } from './session'
-import IconButton from '../components/IconButton.vue'
+import { isMine, session } from './session'
+import SidebarChoice from './SidebarChoice.vue'
 
 useDocumentTitle('Inbox')
 
 const route = useRoute()
-const query = ref(typeof route.query.repo === 'string' ? route.query.repo : '')
-const items = ref<RequestItem[]>()
+const router = useRouter()
+const query = ref('')
 const pushed = ref<PushedBranch[]>([])
 const allPushed = ref(false)
-const problems = ref<string[]>([])
-const loading = ref(false)
 
-async function load() {
-  loading.value = true
+function load() {
   // Only a suggestion, so it neither holds up the inbox nor reports its own errors.
   void api<{ items: PushedBranch[] }>('/api/pushed').then(({ items }) => pushed.value = items, () => {})
-  try {
-    const result = await api<{ items: RequestItem[], errors: string[], reconnect: Provider[] }>('/api/requests')
-    items.value = result.items
-    problems.value = result.errors
-    reportLost(result.reconnect)
-  }
-  catch (error) {
-    problems.value = [messageOf(error)]
-  }
-  finally {
-    loading.value = false
-  }
+  void loadRequests()
 }
-void load()
+load()
 
 const watches = computed(() => session.value?.watches ?? [])
-const isMine = (item: RequestItem) => !!session.value?.identities?.some(identity => identity.provider === item.provider && identity.login === item.author)
 const matches = (text: string) => query.value.toLowerCase().split(/\s+/).every(word => text.toLowerCase().includes(word))
-/** Remembered between visits: most days are spent in one repository. */
+/** A repository or a person, remembered between visits: most days are spent in one repository. */
 const picked = useLocalStorage('better-pr:inbox-repo', '')
 const view = useLocalStorage<InboxView>('better-pr:inbox-view', 'ready')
-const inRepo = (item: { provider: Provider, repo: string }) => !picked.value || repoKey(item) === picked.value
-// A repository no longer followed falls back to all of them.
-const repoButtons = computed(() => {
+const inPicked = (item: RequestItem) => !picked.value || repoKey(item) === picked.value || personKey(item) === picked.value
+
+const cameFrom = watches.value.find(watch => watch.path === route.query.repo)
+if (cameFrom)
+  picked.value = repoKey(cameFrom)
+
+interface Choice { key: string, name: string, count: number, title?: string, icon?: string, person?: RequestItem }
+const countOf = (is: (item: RequestItem) => boolean) => (items.value ?? []).filter(item => is(item) && inView(item, view.value)).length
+const repositories = computed<Choice[]>(() => {
   const names = shortNames(watches.value.map(watch => watch.path))
-  return watches.value.map(watch => ({ key: repoKey(watch), path: watch.path, name: names.get(watch.path)!,
-    count: (items.value ?? []).filter(item => repoKey(item) === repoKey(watch) && inView(item, view.value)).length }))
+  return watches.value.map(watch => ({ key: repoKey(watch), title: watch.path, name: names.get(watch.path)!, icon: watch.provider === 'gitlab' ? 'i-ph-gitlab-logo-duotone' : 'i-ph-github-logo-duotone', count: countOf(item => repoKey(item) === repoKey(watch)) }))
+    .sort((a, b) => a.name.localeCompare(b.name))
 })
-const pickedName = computed(() => repoButtons.value.find(repo => repo.key === picked.value)?.name)
-if (picked.value && !watches.value.some(watch => repoKey(watch) === picked.value))
+const people = computed<Choice[]>(() => {
+  const found = new Map((items.value ?? []).filter(item => item.author && !isMine(item)).map(item => [personKey(item), item]))
+  return [...found].map(([key, person]) => ({ key, person, name: person.author!, count: countOf(item => personKey(item) === key) })).sort((a, b) => a.name.localeCompare(b.name))
+})
+const quietShown = ref(false)
+/** Those with nothing to show fold away, except the picked one. */
+const groups = computed(() => {
+  const busy = (choice: Choice) => choice.count > 0 || choice.key === picked.value
+  return [
+    { label: 'Repositories', choices: repositories.value.filter(choice => busy(choice) || quietShown.value), quiet: repositories.value.filter(choice => !busy(choice)).length },
+    { label: 'People', choices: people.value.filter(busy), quiet: 0 },
+  ].filter(group => group.choices.length || group.quiet)
+})
+const everything = computed<Choice>(() => ({ key: '', name: 'Everything', icon: 'i-ph-tray-duotone', count: countOf(() => true) }))
+const pickedName = computed(() => [...repositories.value, ...people.value].find(choice => choice.key === picked.value)?.name)
+const phoneChoices = computed(() => [[everything.value], ...groups.value.map(group => [{ type: 'label' as const, name: group.label, key: group.label }, ...group.choices])]
+  .map(group => group.map(choice => ({ ...choice, label: 'count' in choice ? `${choice.name} ${choice.count}` : choice.name }))))
+// A repository no longer followed falls back to all of them. A person may only be out of open requests for now.
+if (/^git(?:hub|lab):/.test(picked.value) && !watches.value.some(watch => repoKey(watch) === picked.value))
   picked.value = ''
-const viewTabs = computed(() => (['ready', 'drafts', 'all'] as const).map(value => ({ value, label: `${{ ready: 'Ready', drafts: 'Drafts', all: 'All' }[value]} ${(items.value ?? []).filter(item => inRepo(item) && inView(item, value)).length}` })))
+const viewTabs = computed(() => (['ready', 'drafts', 'all'] as const).map(value => ({ value, label: `${{ ready: 'Ready', drafts: 'Drafts', all: 'All' }[value]} ${(items.value ?? []).filter(item => inPicked(item) && inView(item, value)).length}` })))
 
 const search = useTemplateRef<{ inputRef: HTMLInputElement }>('search')
 useEventListener(document, 'keydown', (event: KeyboardEvent) => {
@@ -73,114 +83,140 @@ useEventListener(document, 'keydown', (event: KeyboardEvent) => {
   }
 })
 
-const ready = computed(() => pushed.value.filter(item => inRepo(item) && matches(`${item.title} ${item.repo} ${item.branch}`)))
+const linked = computed(() => linkedRequest(query.value))
+const ready = computed(() => pushed.value.filter(item => query.value ? matches(`${item.title} ${item.repo} ${item.branch}`) : !picked.value || repoKey(item) === picked.value))
 const sections = computed(() => {
+  // Someone who searches wants it found, whichever repository or tab it is in.
   const found = (items.value ?? [])
-    .filter(item => inRepo(item) && inView(item, view.value) && matches(`${item.title} ${item.repo} ${item.author} ${requestMark(item.provider, item.number)}`))
+    .filter(item => query.value ? matches(`${item.title} ${item.repo} ${item.source} ${item.author} ${requestMark(item.provider, item.number)}`) : inPicked(item) && inView(item, view.value))
     .sort((a, b) => Number(a.draft) - Number(b.draft) || b.updatedAt.localeCompare(a.updatedAt))
   return [
     { label: 'Yours', items: found.filter(isMine) },
     { label: 'Team', items: found.filter(item => !isMine(item)) },
   ].filter(section => section.items.length)
 })
+/** Enter opens the pasted link, or else the first match. */
+function openFirst() {
+  const first = linked.value ?? (query.value ? sections.value[0]?.items[0] : undefined)
+  if (first)
+    void router.push(routeForRequest(first.provider, first.repo, first.number))
+}
 
 const isShipping = (item: RequestItem) => runs.value.some(run => isActive(run) && run.provider === item.provider && run.repo === item.repo && run.number === item.number)
 </script>
 
 <template>
   <AppNav />
-  <main class="mx-auto max-w-5xl w-full flex flex-col gap-5 px-4 py-5">
-    <div class="flex items-center gap-2">
-      <UInput ref="search" v-model="query" type="search" icon="i-ph-magnifying-glass" placeholder="Search title, repository or author" class="flex-1">
-        <template v-if="!query" #trailing>
-          <UKbd value="/" />
-        </template>
-      </UInput>
-      <IconButton icon="i-ph-arrows-clockwise-duotone" label="Refresh" :class="loading && 'animate-spin'" @click="load()" />
-      <UButton v-if="watches.length" to="/new" icon="i-ph-plus">
-        New request
-      </UButton>
-    </div>
-
-    <div v-if="watches.length && items" class="flex flex-wrap items-center justify-between gap-2">
-      <nav v-if="watches.length > 1" aria-label="Repositories" class="flex flex-wrap gap-1">
-        <UButton size="sm" color="neutral" :variant="picked ? 'ghost' : 'soft'" :aria-pressed="!picked" @click="picked = ''">
-          All
-        </UButton>
-        <UButton v-for="repo in repoButtons" :key="repo.key" size="sm" color="neutral" :variant="picked === repo.key ? 'soft' : 'ghost'" :aria-pressed="picked === repo.key" :title="repo.path" @click="picked = repo.key">
-          {{ repo.name }} <span class="text-muted tabular-nums">{{ repo.count }}</span>
-        </UButton>
+  <div class="mx-auto max-w-6xl w-full flex items-start gap-8 px-4 py-5">
+    <aside v-if="watches.length && items" class="sticky top-17 max-h-[calc(100dvh-5.5rem)] w-56 shrink-0 overflow-y-auto max-lg:hidden">
+      <nav aria-label="Filter requests" class="flex flex-col gap-5">
+        <SidebarChoice :choice="everything" :picked="!picked" @pick="picked = ''" />
+        <section v-for="group in groups" :key="group.label" class="flex flex-col">
+          <h2 class="mb-1 px-2 text-xs font-medium text-muted">
+            {{ group.label }}
+          </h2>
+          <SidebarChoice v-for="choice in group.choices" :key="choice.key" :choice="choice" :picked="picked === choice.key" @pick="picked = choice.key" />
+          <UButton v-if="group.quiet" size="sm" color="neutral" variant="link" class="px-2" :aria-expanded="quietShown" @click="quietShown = !quietShown">
+            {{ quietShown ? 'Hide empty' : `${group.quiet} with nothing open` }}
+          </UButton>
+        </section>
       </nav>
-      <UTabs v-model="view" :items="viewTabs" :content="false" size="sm" class="ml-auto w-max" />
-    </div>
-
-    <p v-for="problem in problems" :key="problem" class="text-sm text-error" role="alert">
-      {{ problem }}
-    </p>
-    <LoadingState v-if="!items && loading" text="Loading open requests…" class="py-12" />
-    <UEmpty v-else-if="!watches.length" variant="naked" icon="i-ph-git-pull-request-duotone" title="No repositories yet" class="py-12" description="Pick the repositories you review. Their open requests show up here.">
-      <template #actions>
-        <UButton to="/workspace">
-          Add repositories
+    </aside>
+    <main class="min-w-0 flex flex-1 flex-col gap-5">
+      <div class="flex items-center gap-2">
+        <UInput ref="search" v-model="query" type="search" icon="i-ph-magnifying-glass" placeholder="Search everything, or paste a link" class="flex-1" @keydown.enter="openFirst()">
+          <template v-if="!query" #trailing>
+            <UKbd value="/" />
+          </template>
+        </UInput>
+        <IconButton icon="i-ph-arrows-clockwise-duotone" label="Refresh" :class="loading && 'animate-spin'" @click="load()" />
+        <UButton v-if="watches.length" to="/new" icon="i-ph-plus">
+          New request
         </UButton>
-      </template>
-    </UEmpty>
-    <UEmpty v-else-if="items && !sections.length && !ready.length" variant="naked" icon="i-ph-check-circle-duotone" :title="query ? 'Nothing matches that search' : `No ${{ ready: 'ready requests', drafts: 'drafts', all: 'open requests' }[view]}${pickedName ? ` in ${pickedName}` : ''}`" class="py-12">
-      <template v-if="query" #actions>
-        <UButton color="neutral" variant="outline" @click="query = ''">
-          Clear search
-        </UButton>
-      </template>
-    </UEmpty>
+      </div>
 
-    <section v-for="section in sections" :key="section.label">
-      <h2 class="mb-2 text-sm font-semibold">
-        {{ section.label }} <span class="font-normal text-muted tabular-nums">{{ section.items.length }}</span>
-      </h2>
-      <ul class="overflow-hidden border border-default rounded-lg">
-        <li v-for="item in section.items" :key="`${item.provider}:${item.repo}:${item.number}`" class="border-b border-default last:border-b-0">
-          <RouterLink :to="routeForRequest(item.provider, item.repo, item.number)" class="flex items-start gap-3 px-4 py-3 hover:bg-elevated/60">
-            <PrStatusIcon :state="item.draft ? 'draft' : 'open'" class="mt-0.5" />
-            <span class="min-w-0 flex flex-1 flex-col gap-0.5">
-              <span class="break-words font-medium leading-snug">{{ item.title }}</span>
-              <span class="flex flex-wrap items-center gap-x-1.5 text-xs text-muted">
-                <span>{{ item.repo }} {{ requestMark(item.provider, item.number) }}</span>
-                <span aria-hidden="true">·</span>
-                <span>into {{ item.target }}</span>
-                <template v-if="item.author && section.label === 'Team'">
+      <RouterLink v-if="linked" :to="routeForRequest(linked.provider, linked.repo, linked.number)" class="flex items-center gap-3 border border-default rounded-lg px-4 py-3 font-medium hover:bg-elevated/60">
+        <UIcon name="i-ph-arrow-right" class="size-4 shrink-0 text-primary" />
+        <span class="min-w-0 flex-1 break-words">Open {{ linked.repo }} {{ requestMark(linked.provider, linked.number) }}</span>
+        <UKbd value="enter" />
+      </RouterLink>
+
+      <div v-if="watches.length && items && !query" class="flex flex-wrap items-center justify-between gap-2">
+        <USelectMenu v-model="picked" :items="phoneChoices" value-key="key" :search-input="false" aria-label="Filter requests" class="w-56 lg:hidden" />
+        <h1 class="text-lg font-semibold max-lg:hidden">
+          {{ pickedName ?? 'Everything' }}
+        </h1>
+        <UTabs v-model="view" :items="viewTabs" :content="false" size="sm" class="w-max" />
+      </div>
+
+      <p v-for="problem in problems" :key="problem" class="text-sm text-error" role="alert">
+        {{ problem }}
+      </p>
+      <LoadingState v-if="!items && loading" text="Loading open requests…" class="py-12" />
+      <UEmpty v-else-if="!watches.length" variant="naked" icon="i-ph-git-pull-request-duotone" title="No repositories yet" class="py-12" description="Pick the repositories you review. Their open requests show up here.">
+        <template #actions>
+          <UButton to="/workspace">
+            Add repositories
+          </UButton>
+        </template>
+      </UEmpty>
+      <UEmpty v-else-if="items && !sections.length && !ready.length && !linked" variant="naked" icon="i-ph-check-circle-duotone" :title="query ? 'Nothing matches that search' : `No ${{ ready: 'ready requests', drafts: 'drafts', all: 'open requests' }[view]}${pickedName ? ` ${picked.startsWith('@') ? 'from' : 'in'} ${pickedName}` : ''}`" class="py-12">
+        <template v-if="query" #actions>
+          <UButton color="neutral" variant="outline" @click="query = ''">
+            Clear search
+          </UButton>
+        </template>
+      </UEmpty>
+
+      <section v-for="section in sections" :key="section.label">
+        <h2 class="mb-2 text-sm font-semibold">
+          {{ section.label }} <span class="font-normal text-muted tabular-nums">{{ section.items.length }}</span>
+        </h2>
+        <ul class="overflow-hidden border border-default rounded-lg">
+          <li v-for="item in section.items" :key="`${item.provider}:${item.repo}:${item.number}`" class="border-b border-default last:border-b-0">
+            <RouterLink :to="routeForRequest(item.provider, item.repo, item.number)" class="flex items-start gap-3 px-4 py-3 hover:bg-elevated/60">
+              <PrStatusIcon :state="item.draft ? 'draft' : 'open'" class="mt-0.5" />
+              <span class="min-w-0 flex flex-1 flex-col gap-0.5">
+                <span class="break-words font-medium leading-snug">{{ item.title }}</span>
+                <span class="flex flex-wrap items-center gap-x-1.5 text-xs text-muted">
+                  <span>{{ item.repo }} {{ requestMark(item.provider, item.number) }}</span>
                   <span aria-hidden="true">·</span>
-                  <span class="inline-flex items-center gap-1"><GithubAvatar :login="item.author" :avatar-url="item.avatarURL" :size="14" />{{ item.author }}</span>
-                </template>
+                  <span>into {{ item.target }}</span>
+                  <template v-if="item.author && section.label === 'Team'">
+                    <span aria-hidden="true">·</span>
+                    <span class="inline-flex items-center gap-1"><GithubAvatar :login="item.author" :avatar-url="item.avatarURL" :size="14" />{{ item.author }}</span>
+                  </template>
+                </span>
               </span>
-            </span>
-            <span class="shrink-0 pt-0.5 text-xs text-muted">
-              <span v-if="isShipping(item)" class="text-primary">Shipping</span>
-              <time v-else :datetime="item.updatedAt">{{ formatTimeAgo(new Date(item.updatedAt), 'en') }}</time>
-            </span>
-          </RouterLink>
-        </li>
-      </ul>
-    </section>
+              <span class="shrink-0 pt-0.5 text-xs text-muted">
+                <span v-if="isShipping(item)" class="text-primary">Shipping</span>
+                <time v-else :datetime="item.updatedAt">{{ formatTimeAgo(new Date(item.updatedAt), 'en') }}</time>
+              </span>
+            </RouterLink>
+          </li>
+        </ul>
+      </section>
 
-    <section v-if="ready.length">
-      <h2 class="mb-2 text-sm font-semibold">
-        Pushed, no request yet <span class="font-normal text-muted tabular-nums">{{ ready.length }}</span>
-      </h2>
-      <ul class="overflow-hidden border border-default rounded-lg">
-        <li v-for="item in allPushed ? ready : ready.slice(0, 5)" :key="`${item.provider}:${item.repo}:${item.branch}`" class="border-b border-default last:border-b-0">
-          <RouterLink :to="{ path: '/new', query: { repo: `${item.provider}:${item.repo}`, from: item.branch } }" class="flex items-start gap-3 px-4 py-3 hover:bg-elevated/60">
-            <UIcon name="i-ph-git-branch-duotone" class="mt-0.5 size-4 shrink-0 text-muted" />
-            <span class="min-w-0 flex flex-1 flex-col gap-0.5">
-              <span class="break-words font-medium leading-snug">{{ item.title }}</span>
-              <span class="break-all text-xs text-muted">{{ item.repo }} · {{ item.branch }}</span>
-            </span>
-            <time :datetime="item.updatedAt" class="shrink-0 pt-0.5 text-xs text-muted">{{ formatTimeAgo(new Date(item.updatedAt), 'en') }}</time>
-          </RouterLink>
-        </li>
-      </ul>
-      <UButton v-if="ready.length > 5 && !allPushed" color="neutral" variant="link" class="mt-1" @click="allPushed = true">
-        Show all {{ ready.length }}
-      </UButton>
-    </section>
-  </main>
+      <section v-if="ready.length">
+        <h2 class="mb-2 text-sm font-semibold">
+          Pushed, no request yet <span class="font-normal text-muted tabular-nums">{{ ready.length }}</span>
+        </h2>
+        <ul class="overflow-hidden border border-default rounded-lg">
+          <li v-for="item in allPushed ? ready : ready.slice(0, 5)" :key="`${item.provider}:${item.repo}:${item.branch}`" class="border-b border-default last:border-b-0">
+            <RouterLink :to="{ path: '/new', query: { repo: `${item.provider}:${item.repo}`, from: item.branch } }" class="flex items-start gap-3 px-4 py-3 hover:bg-elevated/60">
+              <UIcon name="i-ph-git-branch-duotone" class="mt-0.5 size-4 shrink-0 text-muted" />
+              <span class="min-w-0 flex flex-1 flex-col gap-0.5">
+                <span class="break-words font-medium leading-snug">{{ item.title }}</span>
+                <span class="break-all text-xs text-muted">{{ item.repo }} · {{ item.branch }}</span>
+              </span>
+              <time :datetime="item.updatedAt" class="shrink-0 pt-0.5 text-xs text-muted">{{ formatTimeAgo(new Date(item.updatedAt), 'en') }}</time>
+            </RouterLink>
+          </li>
+        </ul>
+        <UButton v-if="ready.length > 5 && !allPushed" color="neutral" variant="link" class="mt-1" @click="allPushed = true">
+          Show all {{ ready.length }}
+        </UButton>
+      </section>
+    </main>
+  </div>
 </template>

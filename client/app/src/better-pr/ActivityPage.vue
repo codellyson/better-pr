@@ -49,7 +49,7 @@ async function resume(preview: BranchPreview) {
 
 <template>
   <AppNav />
-  <main class="mx-auto max-w-5xl w-full flex flex-col gap-6 px-4 py-5">
+  <main class="mx-auto max-w-6xl w-full flex flex-col gap-6 px-4 py-5">
     <p v-if="runsError" class="text-sm text-error" role="alert">
       {{ runsError }}
     </p>

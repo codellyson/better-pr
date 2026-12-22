@@ -7,7 +7,7 @@ import { poll } from './poll'
 export const runs = shallowRef<Run[]>([])
 export const runsError = shallowRef<string>()
 
-const ENDED = new Set(['done', 'failed', 'stopped', 'needs_confirmation'])
+export const ENDED = new Set(['done', 'failed', 'stopped', 'needs_confirmation'])
 export const isActive = (run: Run) => !ENDED.has(run.state)
 
 export async function loadRuns(): Promise<void> {

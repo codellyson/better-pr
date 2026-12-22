@@ -33,7 +33,7 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
   const row = () => ({ iid: 12, title: request.title || 'Fix cart totals', description: request.description ?? 'Totals ignored the discount.',
     web_url: `${url}/team/app/-/merge_requests/12`, source_branch: 'fix/cart', target_branch: target, sha: state.head,
     diff_refs: { base_sha: sha('b'), head_sha: state.head, start_sha: sha('d') }, draft: false,
-    author: { username: user.username, avatar_url: null }, created_at: '2026-12-15T09:00:00Z', updated_at: '2026-12-16T09:00:00Z',
+    author: { username: user.username, avatar_url: null }, created_at: '2026-12-15T09:00:00Z', updated_at: state.touched || '2026-12-16T09:00:00Z',
     state: state.merged ? 'merged' : state.closed ? 'closed' : 'opened', detailed_merge_status: state.merged ? 'not_open' : state.mergeStatus,
     merge_commit_sha: state.merged ? sha('c') : null, squash_commit_sha: null });
 
@@ -67,6 +67,14 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
       }
       res.writeHead(302, { Location: back.href }); return res.end();
     }
+    // While the person is away: a teammate opens a request, and comments on and approves theirs.
+    if (path === '/nudge') {
+      const now = state.touched = new Date().toISOString(), by = { username: 'sam', avatar_url: null };
+      state.others = [...(state.others || []), { ...row(), iid: 20 + (state.others?.length || 0), title: 'Show the coupon on receipts', source_branch: 'feat/receipt-coupon', author: by, created_at: now }];
+      state.discussions.push({ id: `d${++state.notes}`, individual_note: true, notes: [{ id: ++state.notes, type: null, body: 'Does this cover gift cards?', author: by, created_at: now, system: false, resolvable: false }] });
+      if (!state.approvals.some(x => x.id === 8)) state.approvals.push({ id: 8, username: 'sam', at: now });
+      return send({ nudged: now });
+    }
     if (path === '/expire') { state.sessions.clear(); return send({ expired: true }); }
     if (path === '/oauth/token') {
       if (state.down) return send({ error: 'server_error' }, 503);
@@ -94,7 +102,7 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
       .map(([ref, project_id]) => ({ project_id, author_username: 'ada', push_data: { ref, ref_type: 'branch' } })));
     if (api === '/groups/team/merge_requests' && state.busy) return send({ message: '429 Too Many Requests' }, 429);
     if (api === '/groups/team/merge_requests') { state.groupReads = (state.groupReads || 0) + 1;
-      return send(!me.access ? [] : [row(), ...(state.promotion ? [promotionRow()] : [])].filter(r => r.state === 'opened').map(r => ({ ...r, references: { full: `team/app!${r.iid}` } }))); }
+      return send(!me.access ? [] : [row(), ...(state.others || []), ...(state.promotion ? [promotionRow()] : [])].filter(r => r.state === 'opened').map(r => ({ ...r, references: { full: `team/app!${r.iid}` } }))); }
     if (api === '/projects') return send(!me.access ? [] : [{ path_with_namespace: 'team/app', visibility: 'private', last_activity_at: '2026-12-16T09:00:00Z' },
       { path_with_namespace: 'team/site', visibility: 'private', last_activity_at: '2026-12-01T09:00:00Z' }]);
     // A second repository with nothing open, so there is more than one to pick between.
