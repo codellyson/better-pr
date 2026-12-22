@@ -91,5 +91,8 @@ const steps = [
     <div class="mx-auto max-w-6xl px-5 pb-10">
       <DiffCredit />
     </div>
+    <a href="https://checkout.bachs.io/pay/pl_5e1fecc040c5" target="_blank" rel="noopener" class="fixed right-4 bottom-4 z-10 rounded-full bg-zinc-900 px-4 py-2.5 text-sm font-semibold text-white shadow-lg dark:bg-white dark:text-zinc-900">
+      ☕ Buy me a coffee
+    </a>
   </div>
 </template>
