@@ -65,7 +65,10 @@ const setWatch = (repo: Repository, method: 'POST' | 'DELETE') => act(`${repo.pr
 
 <template>
   <AppNav />
-  <main class="mx-auto max-w-3xl w-full flex flex-col gap-8 px-4 py-5 text-sm">
+  <main class="page flex flex-col gap-8 py-6 text-sm *:max-w-3xl">
+    <h1 class="-mb-2 flex min-h-8 items-center text-lg font-semibold">
+      Workspace
+    </h1>
     <p v-if="error" class="text-error" role="alert">
       {{ error }}
     </p>

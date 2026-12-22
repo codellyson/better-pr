@@ -37,7 +37,7 @@ function saveEdit() {
 <template>
   <article class="flex flex-col gap-1.5 px-3 py-2 text-sm">
     <header class="flex items-center gap-2">
-      <GithubAvatar v-if="comment.author" :login="comment.author.login" :avatar-url="comment.author.avatarUrl" :size="18" />
+      <GithubAvatar v-if="comment.author" :login="comment.author.login" :avatar-url="comment.author.avatarUrl" :size="20" />
       <span class="font-medium">{{ comment.author?.login ?? 'ghost' }}</span>
       <time :datetime="comment.createdAt" :title="new Date(comment.createdAt).toLocaleString()" class="text-xs opacity-65">{{ formatTimeAgo(new Date(comment.createdAt), 'en') }}</time>
       <UBadge v-if="comment.pending" color="warning" variant="subtle" size="sm" :label="$t('review.pending')" />

@@ -61,7 +61,7 @@ async function sendReply() {
     <p v-if="error" class="px-3 pb-1 text-xs text-red-600 dark:text-red-400">
       {{ error }}
     </p>
-    <footer v-if="canWrite" class="flex flex-col gap-2 border-t border-default bg-elevated/50 px-2 py-1.5">
+    <footer v-if="canWrite" class="flex flex-col gap-2 border-t border-default bg-elevated/50 px-3 py-2">
       <template v-if="replying">
         <UTextarea
           v-model="replyBody"

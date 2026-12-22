@@ -8,8 +8,8 @@ const isConnected = (provider: string) => session.value?.identities?.some(identi
 </script>
 
 <template>
-  <div v-if="connectError || lostAccounts.length || (isDesktop && connecting)" class="flex flex-col gap-2 border-b border-default bg-elevated px-4 py-2 text-sm">
-    <div v-if="isDesktop && connecting" class="mx-auto max-w-6xl w-full flex items-center gap-3">
+  <div v-if="connectError || lostAccounts.length || (isDesktop && connecting)" class="flex flex-col gap-2 border-b border-default bg-elevated py-2 text-sm">
+    <div v-if="isDesktop && connecting" class="page flex items-center gap-3">
       <p class="flex-1" role="status">
         Approve better-pr on {{ PROVIDER_NAME[connecting] }} in your browser. This window updates by itself.
       </p>
@@ -18,7 +18,7 @@ const isConnected = (provider: string) => session.value?.identities?.some(identi
       </UButton>
     </div>
     <template v-else>
-      <div v-if="connectError" class="mx-auto max-w-6xl w-full flex items-center gap-3">
+      <div v-if="connectError" class="page flex items-center gap-3">
         <p class="flex-1" role="alert">
           {{ connectError }}
         </p>
@@ -26,7 +26,7 @@ const isConnected = (provider: string) => session.value?.identities?.some(identi
           Dismiss
         </UButton>
       </div>
-      <div v-for="provider in lostAccounts" :key="provider" class="mx-auto max-w-6xl w-full flex items-center gap-3">
+      <div v-for="provider in lostAccounts" :key="provider" class="page flex items-center gap-3">
         <p class="flex-1" role="status">
           {{ isConnected(provider) ? `Your ${PROVIDER_NAME[provider]} access expired. Reconnect to keep reviewing and shipping.` : `Connect ${PROVIDER_NAME[provider]} to open its repositories.` }}
         </p>

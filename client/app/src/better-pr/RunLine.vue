@@ -45,7 +45,7 @@ const spoken = computed(() => stationsOf(props.run).map(station => `${station.la
 </script>
 
 <template>
-  <svg role="img" :aria-label="spoken" :viewBox="`0 0 ${shape.width} ${shape.height}`" :width="shape.width" :height="shape.height" fill="none" stroke-linecap="round" class="max-w-full shrink-0" :class="stopped ? 'text-error' : 'text-primary-600 dark:text-primary-400'">
+  <svg role="img" :aria-label="spoken" :viewBox="`0 0 ${shape.width} ${shape.height}`" :width="shape.width" :height="shape.height" fill="none" stroke-linecap="round" class="-mx-1.5 max-w-full shrink-0" :class="stopped ? 'text-error' : 'text-primary-600 dark:text-primary-400'">
     <g class="stroke-(--ui-border-accented)" stroke-width="3">
       <path v-for="lane in lanes.slice(0, -1)" :key="lane.y" :d="`M6 ${lane.y}H${shape.width - 6}`" />
       <path :d="shape.path" />

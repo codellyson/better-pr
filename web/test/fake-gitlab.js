@@ -70,7 +70,7 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
     // While the person is away: a teammate opens a request, and comments on and approves theirs.
     if (path === '/nudge') {
       const now = state.touched = new Date().toISOString(), by = { username: 'sam', avatar_url: null };
-      state.others = [...(state.others || []), { ...row(), iid: 20 + (state.others?.length || 0), title: 'Show the coupon on receipts', source_branch: 'feat/receipt-coupon', author: by, created_at: now }];
+      state.others = [...(state.others || []), { ...row(), state: 'opened', iid: 20 + (state.others?.length || 0), title: ['Show the coupon on receipts', 'Stop charging delivery twice when a shopper edits the address after paying with a saved card', 'Round totals'][(state.others?.length || 0) % 3], draft: state.others?.length === 2, source_branch: 'feat/receipt-coupon', author: by, created_at: now }];
       state.discussions.push({ id: `d${++state.notes}`, individual_note: true, notes: [{ id: ++state.notes, type: null, body: 'Does this cover gift cards?', author: by, created_at: now, system: false, resolvable: false }] });
       if (!state.approvals.some(x => x.id === 8)) state.approvals.push({ id: 8, username: 'sam', at: now });
       return send({ nudged: now });

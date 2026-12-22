@@ -21,7 +21,7 @@ const STATE_DISPLAY = {
 </script>
 
 <template>
-  <section v-if="summaries.length" class="border border-default rounded-lg">
+  <section v-if="summaries.length" class="mx-4 max-w-200 border border-default rounded-lg">
     <button
       type="button"
       class="w-full flex items-center gap-1.5 px-3 py-2 text-sm"
@@ -29,7 +29,7 @@ const STATE_DISPLAY = {
       @click="open = !open"
     >
       <UIcon :name="open ? 'i-ph-caret-down' : 'i-ph-caret-right'" />
-      <span class="font-medium">{{ $t('review.reviews') }}</span>
+      <span class="font-semibold">{{ $t('review.reviews') }}</span>
       <span class="font-mono opacity-50">{{ summaries.length }}</span>
     </button>
     <ul v-if="open" class="border-t border-default divide-y divide-default">

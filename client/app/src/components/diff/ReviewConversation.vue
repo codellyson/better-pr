@@ -20,7 +20,7 @@ const threads = computed(() => {
 
 <template>
   <section v-if="threads.length" :aria-label="$t('review.comments')" class="flex flex-col gap-1 px-4">
-    <h2 class="text-sm font-medium">
+    <h2 class="text-sm font-semibold">
       {{ $t('review.comments') }} <span class="font-mono opacity-50">{{ threads.length }}</span>
     </h2>
     <div v-for="thread in threads" :key="thread.rootId">

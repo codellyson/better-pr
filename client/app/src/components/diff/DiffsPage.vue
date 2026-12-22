@@ -329,7 +329,7 @@ function refreshFromBanner() {
               :aria-labelledby="`${descriptionId}-title`"
               class="scroll-mt-[calc(var(--diffs-header-height)+10px)] border-b border-default p-4"
             >
-              <h2 :id="`${descriptionId}-title`" class="mb-3 font-semibold">
+              <h2 :id="`${descriptionId}-title`" class="mb-2 text-sm font-semibold">
                 {{ $t('pr.description') }}
               </h2>
               <div

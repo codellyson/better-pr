@@ -134,7 +134,7 @@ async function create(andMerge = false) {
 
 <template>
   <AppNav />
-  <main class="mx-auto max-w-3xl w-full px-4 py-5">
+  <main class="page py-6">
     <UEmpty v-if="!repositories.length" variant="naked" icon="i-ph-git-pull-request-duotone" title="No repositories yet" class="py-12" description="Add a repository first, then open requests in it from here.">
       <template #actions>
         <UButton to="/workspace">
@@ -142,8 +142,8 @@ async function create(andMerge = false) {
         </UButton>
       </template>
     </UEmpty>
-    <form v-else class="flex flex-col gap-5" @submit.prevent="create()">
-      <h1 class="text-lg font-semibold">
+    <form v-else class="max-w-3xl flex flex-col gap-6" @submit.prevent="create()">
+      <h1 class="flex min-h-8 items-center text-lg font-semibold">
         New {{ noun }}
       </h1>
       <UFormField label="Repository">
@@ -165,7 +165,7 @@ async function create(andMerge = false) {
             Commits <span class="font-normal text-muted tabular-nums">{{ commits.length }}</span>
           </h2>
           <ul class="max-h-48 overflow-auto border border-default rounded-md text-sm">
-            <li v-for="commit in commits" :key="commit.sha" class="flex gap-2 border-b border-default px-3 py-1.5 last:border-b-0">
+            <li v-for="commit in commits" :key="commit.sha" class="flex gap-2 border-b border-default px-2.5 py-1.5 last:border-b-0">
               <code class="text-muted">{{ commit.sha.slice(0, 7) }}</code><span class="min-w-0 break-words">{{ commit.title }}</span>
             </li>
           </ul>

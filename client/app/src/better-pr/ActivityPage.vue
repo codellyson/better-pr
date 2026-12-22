@@ -49,7 +49,10 @@ async function resume(preview: BranchPreview) {
 
 <template>
   <AppNav />
-  <main class="mx-auto max-w-6xl w-full flex flex-col gap-6 px-4 py-5">
+  <main class="page flex flex-col gap-6 py-6">
+    <h1 class="flex min-h-8 items-center text-lg font-semibold">
+      Activity
+    </h1>
     <p v-if="runsError" class="text-sm text-error" role="alert">
       {{ runsError }}
     </p>
@@ -65,14 +68,13 @@ async function resume(preview: BranchPreview) {
             <RouterLink :to="routeForRequest(run.provider, run.repo, run.number)" class="font-medium hover:underline">
               {{ run.title }}
             </RouterLink>
-            <p class="text-xs text-muted">
+            <p class="mt-1 text-xs text-muted">
               {{ run.repo }} {{ requestMark(run.provider, run.number) }} · {{ run.startedByName }} · {{ formatTimeAgo(new Date(run.created_at), 'en') }}
             </p>
             <p class="mt-1" :class="run.state === 'failed' && 'text-error'">
               {{ errors[run.id] ?? run.events.at(-1)?.message }}
             </p>
           </div>
-          <RunLine :run="run" />
           <div v-if="run.canManage" class="flex gap-2 empty:hidden">
             <UButton color="neutral" variant="outline" v-if="isActive(run)" size="sm" :disabled="busy === run.id || !!run.stop_requested" @click="act(run, 'stop')">
               {{ run.stop_requested ? 'Stopping…' : 'Stop' }}
@@ -84,6 +86,8 @@ async function resume(preview: BranchPreview) {
               Check again
             </UButton>
           </div>
+          <!-- Last, so the lines share an edge whether or not a row has a button. -->
+          <RunLine :run="run" />
         </li>
       </ul>
     </section>

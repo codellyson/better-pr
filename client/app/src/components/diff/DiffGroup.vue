@@ -59,7 +59,7 @@ function toggleChild(key: string) {
 
 const labelBox = ref<HTMLElement>()
 const labelText = ref<HTMLElement>()
-const labelFontSize = useFitText(labelBox, labelText, () => props.group.label, 14, 20)
+const labelFontSize = useFitText(labelBox, labelText, () => props.group.label, 14, 16)
 
 // A parent with children becomes a full-width band; its children render as ordinary
 // rows at the same x-offset as top-level groups instead of being indented under it.
@@ -124,26 +124,26 @@ function navigateToFile(sha: string) {
 
 <template>
   <section :id="`group-${group.key}`" class="scroll-mt-[var(--diffs-header-height)]">
-    <header v-if="isChapter" class="flex flex-col gap-2 border-b border-default p-3">
+    <header v-if="isChapter" class="flex flex-col gap-2 border-b border-default px-4 py-3">
       <div class="w-full flex items-center">
         <button
           type="button"
-          class="min-w-0 flex flex-1 items-start px-2 py-1 text-left"
+          class="min-w-0 flex flex-1 items-start gap-1 py-1 text-left"
           :aria-expanded="!collapsed"
           @click="emit('toggle')"
         >
           <IconButton
             compact
-            class="-ml-5 py-2 opacity-50 hover:opacity-100"
+            class="-ml-1 opacity-50 hover:opacity-100"
             :icon="collapsed ? 'i-ph-caret-right' : 'i-ph-caret-down'"
             :label="$t('group.toggle')"
             as="span"
           />
           <div class="min-w-0 flex flex-1 flex-col gap-1.5">
             <div class="flex items-center gap-2 leading-[1em]">
-              <GroupCategoryIcon :category="group.category" class="text-xl" />
-              <span class="truncate text-2xl font-medium leading-[1em]" :title="group.label">{{ group.label }}</span>
-              <CriticalMark v-if="isCritical" class="text-xl" />
+              <GroupCategoryIcon :category="group.category" class="text-lg" />
+              <span class="truncate text-lg font-semibold leading-6" :title="group.label">{{ group.label }}</span>
+              <CriticalMark v-if="isCritical" class="text-lg" />
             </div>
             <div class="flex items-center gap-2 leading-[1em]">
               <DiffStats :additions="totalAdded" :deletions="totalDeleted" />
@@ -153,18 +153,17 @@ function navigateToFile(sha: string) {
             </div>
           </div>
         </button>
-        <div v-if="$slots.actions" class="flex shrink-0 items-center gap-1 px-2">
+        <div v-if="$slots.actions" class="flex shrink-0 items-center gap-1">
           <slot name="actions" />
         </div>
       </div>
       <template v-if="!collapsed">
         <Suspense v-if="group.summary">
-          <Markdown :value="group.summary" class="max-w-200 px-2 text-sm opacity-65" />
+          <Markdown :value="group.summary" class="max-w-200 text-sm opacity-65" />
         </Suspense>
         <!-- The sidebar already lists this subtree, so the inline sub-nav would only repeat it. -->
         <DiffGroupNav
           v-if="!showGroupSidebar"
-          class="px-2"
           :groups="group.children.map(child => ({ ...child, children: [] }))"
           :groups-visable="[]"
           :reviewed="store.reviewed"
@@ -176,7 +175,7 @@ function navigateToFile(sha: string) {
     <div
       v-if="!isChapter || (!collapsed && group.files.length)"
       ref="rowEl"
-      class="flex flex-col gap-4 p-3 lg:grid lg:grid-cols-[var(--group-aside-cols,1fr_4fr)]"
+      class="flex flex-col gap-4 px-4 py-3 lg:grid lg:grid-cols-[var(--group-aside-cols,1fr_4fr)]"
       :style="rowStyle"
     >
       <!-- --diffs-header-height is the page's real, measured sticky DiffsHeader height
@@ -190,7 +189,7 @@ function navigateToFile(sha: string) {
           <button
             v-if="parentLabel"
             type="button"
-            class="self-start truncate pb-1 pl-2 text-xs leading-[1em] opacity-65 hover:opacity-100"
+            class="self-start truncate pb-1 text-xs leading-[1em] opacity-65 hover:opacity-100"
             @click="navigateToParent"
           >
             {{ parentLabel }} ›
@@ -198,13 +197,13 @@ function navigateToFile(sha: string) {
           <div class="w-full flex items-center">
             <button
               type="button"
-              class="min-w-0 flex flex-1 items-start px-2 py-1 text-left text-sm"
+              class="min-w-0 flex flex-1 items-start gap-1 py-1 text-left text-sm"
               :aria-expanded="!collapsed"
               @click="emit('toggle')"
             >
               <IconButton
                 compact
-                class="-ml-5 py-1.5 opacity-50 hover:opacity-100"
+                class="-ml-1 opacity-50 hover:opacity-100"
                 :icon="collapsed ? 'i-ph-caret-right' : 'i-ph-caret-down'"
                 :label="$t('group.toggle')"
                 as="span"
@@ -214,7 +213,7 @@ function navigateToFile(sha: string) {
                   <GroupCategoryIcon :category="group.category" class="text-base" />
                   <span
                     ref="labelBox"
-                    class="min-w-0 flex-1 truncate text-xl font-medium"
+                    class="min-w-0 flex-1 truncate font-semibold leading-6"
                     :style="{ fontSize: `${labelFontSize}px` }"
                     :title="group.label"
                   >
@@ -230,14 +229,14 @@ function navigateToFile(sha: string) {
                 </div>
               </div>
             </button>
-            <div v-if="$slots.actions" class="flex shrink-0 items-center gap-1 px-2">
+            <div v-if="$slots.actions" class="flex shrink-0 items-center gap-1">
               <slot name="actions" />
             </div>
           </div>
         </header>
         <template v-if="!collapsed">
           <Suspense v-if="group.summary && !isChapter">
-            <Markdown :value="group.summary" class="border-b border-default pb-2 pl-2 text-sm opacity-65" />
+            <Markdown :value="group.summary" class="border-b border-default pb-2 text-sm opacity-65" />
           </Suspense>
           <!-- Below `lg`, the unified FileTreeDrawer replaces the inline per-group file tree. -->
           <FileTree

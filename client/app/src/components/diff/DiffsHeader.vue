@@ -100,7 +100,7 @@ watch(() => props.descriptionVisible ? 'description' : props.groupsVisable[0], (
 <template>
   <header
     ref="headerEl"
-    class="z-nav flex flex-col gap-2 bg-default px-3 py-2 lg:sticky lg:left-0 lg:right-0 lg:top-0 lg:border-b lg:px-4 lg:transition-all"
+    class="z-nav flex flex-col gap-2 bg-default px-4 py-2 lg:sticky lg:left-0 lg:right-0 lg:top-0 lg:border-b lg:transition-all"
     :class="isWide && (scrollY > 20 ? 'border-default shadow-sm' : 'border-transparent')"
   >
     <div class="mx-auto max-w-500 w-full flex flex-col gap-1.5">
@@ -114,23 +114,23 @@ watch(() => props.descriptionVisible ? 'description' : props.groupsVisable[0], (
             @click="commitNav.select()"
           />
           <!-- One title line tall, so both sit centred on the title's first line even when it wraps. -->
-          <div v-else class="flex h-[1lh] shrink-0 items-center gap-1 text-base leading-snug lg:text-lg">
+          <div v-else class="flex h-6 shrink-0 items-center gap-1">
             <IconButton v-if="!isEmbedded" to="/" icon="i-ph-arrow-left" label="Back to inbox (Esc)" compact class="-ml-1" />
             <PrStatusIcon v-if="meta.pullRequest?.state" :state="meta.pullRequest.state" />
           </div>
-          <h1 class="min-w-0 flex-1 break-words text-base font-semibold leading-snug lg:text-lg">
+          <h1 class="min-w-0 flex-1 break-words text-base font-semibold leading-6 lg:text-lg lg:leading-6">
             <span>{{ meta.title }}</span>
-            <a v-if="meta.label" :href="meta.url" target="_blank" rel="noopener" class="ml-1.5 inline-block text-sm font-normal opacity-65 lg:text-base hover:underline">{{ meta.label }}</a>
+            <a v-if="meta.label" :href="meta.url" target="_blank" rel="noopener" class="ml-1.5 text-sm font-normal opacity-65 hover:underline">{{ meta.label }}</a>
             <IconButton
               v-if="store.canRefresh"
               icon="i-ph-arrows-clockwise-duotone"
               :label="$t('common.refresh')"
-              class="ml-1 inline-flex shrink-0 align-middle text-sm" @click="store.refresh()"
+              compact class="ml-1 inline-flex align-bottom" @click="store.refresh()"
             />
           </h1>
         </div>
 
-        <div class="flex shrink-0 items-center gap-1.5">
+        <div class="flex shrink-0 items-center gap-1.5 max-sm:-ms-1.5">
           <div
             v-if="aiResult"
             class="flex shrink-0 items-center gap-1.5 text-sm"
@@ -150,7 +150,7 @@ watch(() => props.descriptionVisible ? 'description' : props.groupsVisable[0], (
             :show-threads="reviews.showThreads"
             @update:show-threads="reviews.setShowThreads($event)"
           />
-          <div class="shrink-0">
+          <div class="-me-1.5 shrink-0">
             <NavControls :document="document">
               <DiffCollapseMenu :store="store" />
               <!-- On narrow screens the tree/list toggle lives inside the file tree drawer. -->
@@ -221,7 +221,7 @@ watch(() => props.descriptionVisible ? 'description' : props.groupsVisable[0], (
   <nav
     v-if="!isWide"
     ref="mobileBarEl"
-    class="bg-default/95 sticky left-0 right-0 top-0 z-nav border-b border-default px-3 py-1.5 backdrop-blur-sm transition-shadow"
+    class="bg-default/95 sticky left-0 right-0 top-0 z-nav border-b border-default px-4 py-1.5 backdrop-blur-sm transition-shadow"
     :class="scrollY > 20 ? 'shadow-sm' : ''"
   >
     <div class="mx-auto max-w-500 w-full flex items-center gap-2 text-sm">

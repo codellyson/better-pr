@@ -20,6 +20,9 @@
 @utility z-nav { z-index: 30; }
 @utility z-dropdown { z-index: 40; }
 
+/* The one column every page but the review sits in, so their edges line up. */
+@utility page { @apply mx-auto w-full max-w-6xl px-4; }
+
 @utility scrollbar-none {
   scrollbar-width: none;
   &::-webkit-scrollbar { display: none; }

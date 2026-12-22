@@ -89,7 +89,7 @@ const sections = computed(() => {
   // Someone who searches wants it found, whichever repository or tab it is in.
   const found = (items.value ?? [])
     .filter(item => query.value ? matches(`${item.title} ${item.repo} ${item.source} ${item.author} ${requestMark(item.provider, item.number)}`) : inPicked(item) && inView(item, view.value))
-    .sort((a, b) => Number(a.draft) - Number(b.draft) || b.updatedAt.localeCompare(a.updatedAt))
+    .sort((a, b) => Number(!!a.draft) - Number(!!b.draft) || b.updatedAt.localeCompare(a.updatedAt))
   return [
     { label: 'Yours', items: found.filter(isMine) },
     { label: 'Team', items: found.filter(item => !isMine(item)) },
@@ -107,47 +107,48 @@ const isShipping = (item: RequestItem) => runs.value.some(run => isActive(run) &
 
 <template>
   <AppNav />
-  <div class="mx-auto max-w-6xl w-full flex items-start gap-8 px-4 py-5">
-    <aside v-if="watches.length && items" class="sticky top-17 max-h-[calc(100dvh-5.5rem)] w-56 shrink-0 overflow-y-auto max-lg:hidden">
-      <nav aria-label="Filter requests" class="flex flex-col gap-5">
+  <div class="page flex items-start gap-6 py-6 lg:gap-8">
+    <aside v-if="watches.length && items" class="sticky top-18 max-h-[calc(100dvh-6rem)] w-48 shrink-0 lg:w-56 overflow-y-auto max-md:hidden">
+      <nav aria-label="Filter requests" class="flex flex-col gap-6">
         <SidebarChoice :choice="everything" :picked="!picked" @pick="picked = ''" />
         <section v-for="group in groups" :key="group.label" class="flex flex-col">
-          <h2 class="mb-1 px-2 text-xs font-medium text-muted">
+          <h2 class="mb-1 px-2.5 text-xs font-medium text-muted">
             {{ group.label }}
           </h2>
           <SidebarChoice v-for="choice in group.choices" :key="choice.key" :choice="choice" :picked="picked === choice.key" @pick="picked = choice.key" />
-          <UButton v-if="group.quiet" size="sm" color="neutral" variant="link" class="px-2" :aria-expanded="quietShown" @click="quietShown = !quietShown">
+          <UButton v-if="group.quiet" color="neutral" variant="link" :aria-expanded="quietShown" @click="quietShown = !quietShown">
             {{ quietShown ? 'Hide empty' : `${group.quiet} with nothing open` }}
           </UButton>
         </section>
       </nav>
     </aside>
-    <main class="min-w-0 flex flex-1 flex-col gap-5">
-      <div class="flex items-center gap-2">
-        <UInput ref="search" v-model="query" type="search" icon="i-ph-magnifying-glass" placeholder="Search everything, or paste a link" class="flex-1" @keydown.enter="openFirst()">
-          <template v-if="!query" #trailing>
-            <UKbd value="/" />
-          </template>
-        </UInput>
-        <IconButton icon="i-ph-arrows-clockwise-duotone" label="Refresh" :class="loading && 'animate-spin'" @click="load()" />
-        <UButton v-if="watches.length" to="/new" icon="i-ph-plus">
-          New request
-        </UButton>
+    <main class="min-w-0 flex flex-1 flex-col gap-6">
+      <div class="flex flex-col gap-3">
+        <div class="flex items-center gap-2">
+          <h1 class="mr-auto flex min-h-8 items-center text-lg font-semibold" :class="{ 'max-md:sr-only': watches.length && items && !query }">
+            {{ query ? 'Search' : pickedName ?? 'Everything' }}
+          </h1>
+          <USelectMenu v-if="watches.length && items && !query" v-model="picked" :items="phoneChoices" value-key="key" :search-input="false" aria-label="Filter requests" class="min-w-0 flex-1 md:hidden" />
+          <IconButton icon="i-ph-arrows-clockwise-duotone" label="Refresh" :class="loading && 'animate-spin'" @click="load()" />
+          <UButton v-if="watches.length" to="/new" icon="i-ph-plus">
+            New request
+          </UButton>
+        </div>
+        <div class="flex flex-wrap items-center gap-3">
+          <UInput ref="search" v-model="query" type="search" icon="i-ph-magnifying-glass" placeholder="Search everything, or paste a link" class="min-w-60 flex-1" @keydown.enter="openFirst()">
+            <template v-if="!query" #trailing>
+              <UKbd value="/" />
+            </template>
+          </UInput>
+          <UTabs v-if="watches.length && items && !query" v-model="view" :items="viewTabs" :content="false" size="sm" class="w-max" :ui="{ list: 'p-0.5', indicator: 'inset-y-0.5' }" />
+        </div>
       </div>
 
-      <RouterLink v-if="linked" :to="routeForRequest(linked.provider, linked.repo, linked.number)" class="flex items-center gap-3 border border-default rounded-lg px-4 py-3 font-medium hover:bg-elevated/60">
+      <RouterLink v-if="linked" :to="routeForRequest(linked.provider, linked.repo, linked.number)" class="flex items-center gap-3 border border-default rounded-lg px-4 py-3 text-sm font-medium hover:bg-elevated/60">
         <UIcon name="i-ph-arrow-right" class="size-4 shrink-0 text-primary" />
         <span class="min-w-0 flex-1 break-words">Open {{ linked.repo }} {{ requestMark(linked.provider, linked.number) }}</span>
         <UKbd value="enter" />
       </RouterLink>
-
-      <div v-if="watches.length && items && !query" class="flex flex-wrap items-center justify-between gap-2">
-        <USelectMenu v-model="picked" :items="phoneChoices" value-key="key" :search-input="false" aria-label="Filter requests" class="w-56 lg:hidden" />
-        <h1 class="text-lg font-semibold max-lg:hidden">
-          {{ pickedName ?? 'Everything' }}
-        </h1>
-        <UTabs v-model="view" :items="viewTabs" :content="false" size="sm" class="w-max" />
-      </div>
 
       <p v-for="problem in problems" :key="problem" class="text-sm text-error" role="alert">
         {{ problem }}
@@ -175,20 +176,20 @@ const isShipping = (item: RequestItem) => runs.value.some(run => isActive(run) &
         <ul class="overflow-hidden border border-default rounded-lg">
           <li v-for="item in section.items" :key="`${item.provider}:${item.repo}:${item.number}`" class="border-b border-default last:border-b-0">
             <RouterLink :to="routeForRequest(item.provider, item.repo, item.number)" class="flex items-start gap-3 px-4 py-3 hover:bg-elevated/60">
-              <PrStatusIcon :state="item.draft ? 'draft' : 'open'" class="mt-0.5" />
-              <span class="min-w-0 flex flex-1 flex-col gap-0.5">
-                <span class="break-words font-medium leading-snug">{{ item.title }}</span>
+              <PrStatusIcon :state="item.draft ? 'draft' : 'open'" class="mt-0.5 size-4" />
+              <span class="min-w-0 flex flex-1 flex-col gap-1">
+                <span class="break-words text-sm font-medium">{{ item.title }}</span>
                 <span class="flex flex-wrap items-center gap-x-1.5 text-xs text-muted">
                   <span>{{ item.repo }} {{ requestMark(item.provider, item.number) }}</span>
                   <span aria-hidden="true">·</span>
                   <span>into {{ item.target }}</span>
                   <template v-if="item.author && section.label === 'Team'">
                     <span aria-hidden="true">·</span>
-                    <span class="inline-flex items-center gap-1"><GithubAvatar :login="item.author" :avatar-url="item.avatarURL" :size="14" />{{ item.author }}</span>
+                    <span class="inline-flex items-center gap-1"><GithubAvatar :login="item.author" :avatar-url="item.avatarURL" :size="16" />{{ item.author }}</span>
                   </template>
                 </span>
               </span>
-              <span class="shrink-0 pt-0.5 text-xs text-muted">
+              <span class="shrink-0 text-xs leading-5 text-muted">
                 <span v-if="isShipping(item)" class="text-primary">Shipping</span>
                 <time v-else :datetime="item.updatedAt">{{ formatTimeAgo(new Date(item.updatedAt), 'en') }}</time>
               </span>
@@ -205,11 +206,11 @@ const isShipping = (item: RequestItem) => runs.value.some(run => isActive(run) &
           <li v-for="item in allPushed ? ready : ready.slice(0, 5)" :key="`${item.provider}:${item.repo}:${item.branch}`" class="border-b border-default last:border-b-0">
             <RouterLink :to="{ path: '/new', query: { repo: `${item.provider}:${item.repo}`, from: item.branch } }" class="flex items-start gap-3 px-4 py-3 hover:bg-elevated/60">
               <UIcon name="i-ph-git-branch-duotone" class="mt-0.5 size-4 shrink-0 text-muted" />
-              <span class="min-w-0 flex flex-1 flex-col gap-0.5">
-                <span class="break-words font-medium leading-snug">{{ item.title }}</span>
+              <span class="min-w-0 flex flex-1 flex-col gap-1">
+                <span class="break-words text-sm font-medium">{{ item.title }}</span>
                 <span class="break-all text-xs text-muted">{{ item.repo }} · {{ item.branch }}</span>
               </span>
-              <time :datetime="item.updatedAt" class="shrink-0 pt-0.5 text-xs text-muted">{{ formatTimeAgo(new Date(item.updatedAt), 'en') }}</time>
+              <time :datetime="item.updatedAt" class="shrink-0 text-xs leading-5 text-muted">{{ formatTimeAgo(new Date(item.updatedAt), 'en') }}</time>
             </RouterLink>
           </li>
         </ul>
