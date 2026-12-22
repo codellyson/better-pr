@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { gitlabLine } from '../src/discussion.js';
 import test from 'node:test';
 import { setup } from './setup.js';
@@ -405,7 +406,8 @@ test('signed-out visitors get the landing page in the HTML; signed-in people get
   const { base, webSignIn } = await setup(t);
   assert.equal(await (await fetch(`${base}/`)).text(), 'index.landing.html');
   assert.equal(await (await fetch(`${base}/`, { headers: { Cookie: await webSignIn() } })).text(), 'index.html');
-  assert.equal(await (await fetch(`${base}/og.png`)).text(), 'og.png');
+  for (const { src } of [...JSON.parse(readFileSync(new URL('../../client/app/public/manifest.webmanifest', import.meta.url))).icons, { src: '/manifest.webmanifest' }, { src: '/apple-touch-icon.png' }, { src: '/og.png' }])
+    assert.equal(await (await fetch(base + src)).text(), src.slice(1));
   const dead = await fetch(`${base}/api/bootstrap`, { headers: { Cookie: 'better_pr_session=gone' } });
   assert.match(dead.headers.get('set-cookie'), /better_pr_session=;.*Max-Age=0/i);
 });

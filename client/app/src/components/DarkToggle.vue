@@ -3,12 +3,10 @@ import { watchEffect } from 'vue'
 import { isDark } from '../state/dark'
 import IconButton from './IconButton.vue'
 
-// A dedicated meta tag (unconditional, unlike index.html's static prefers-color-scheme
-// pair) that mirrors the app's actual dark-mode state.
-const themeColorMeta = document.head.appendChild(document.createElement('meta'))
-themeColorMeta.name = 'theme-color'
+// The title bar follows the app's own setting, which can differ from the system's.
 watchEffect(() => {
-  themeColorMeta.content = isDark.value ? '#222222' : '#ffffff'
+  for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'))
+    meta.content = isDark.value ? '#111111' : '#ffffff'
 })
 </script>
 

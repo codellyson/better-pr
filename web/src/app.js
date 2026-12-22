@@ -114,7 +114,7 @@ async function route(req, res) {
   const path = url.pathname;
   // Signed-out visitors get the landing page already in the HTML, for crawlers and link previews.
   if (req.method === 'GET' && (path === '/' || path === '/app')) return staticFile(res, readCookie(req, 'better_pr_session') ? 'index.html' : 'index.landing.html');
-  if (req.method === 'GET' && ['/og.png', '/icon.png', '/sw.js', '/robots.txt', '/sitemap.xml'].includes(path)) return staticFile(res, path.slice(1));
+  if (req.method === 'GET' && ['/og.png', '/icon.png', '/icon-192.png', '/icon-512.png', '/icon-maskable.png', '/apple-touch-icon.png', '/manifest.webmanifest', '/sw.js', '/robots.txt', '/sitemap.xml'].includes(path)) return staticFile(res, path.slice(1));
   if (req.method === 'GET' && (path.startsWith('/assets/') || path === '/favicon.svg')) return staticFile(res, path.slice(1));
   if (path === '/health' && req.method === 'GET') return send(res, 200, { ok: true });
 

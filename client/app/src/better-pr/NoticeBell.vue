@@ -72,7 +72,7 @@ function follow(id: string) {
         Nothing yet. New requests, comments, approvals and merges show up here.
       </p>
       <div class="flex flex-col gap-3 border-t border-default px-4 py-3">
-        <USwitch :model-value="popups && !blocked" :disabled="!!blocked" :loading="switching" :label="isDesktop ? 'Show on this Mac' : 'Show on this computer'"
+        <USwitch :model-value="popups && !blocked" :disabled="!!blocked" :loading="switching" :label="isDesktop ? 'Show on this Mac' : 'Show on this device'"
           :description="blocked ?? (isDesktop ? undefined : 'Also when better-pr is closed, while your browser is running.')" @update:model-value="(on: boolean) => change(() => setPopups(on))" />
         <USwitch v-if="isDesktop" :model-value="atLogin" :loading="switching" label="Open at login" description="Starts in the background, so nothing is missed." @update:model-value="(on: boolean) => change(() => setAtLogin(on))" />
         <p v-if="problem" class="text-xs text-error" role="alert">

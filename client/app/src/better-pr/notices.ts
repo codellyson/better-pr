@@ -114,6 +114,9 @@ export async function stopPush(): Promise<void> {
 export function popupsBlocked(): string | undefined {
   if (isDesktop)
     return onThisMac.value && refusedOnMac.value ? 'macOS blocks these. Allow better-pr in System Settings, Notifications.' : undefined
+  // iPhones and iPads only allow it from the Home Screen, and hide it everywhere else.
+  if (!canPush() && /iPhone|iPad/.test(navigator.userAgent))
+    return 'Add better-pr to your Home Screen from the Share menu, then turn this on there.'
   if (!canPush())
     return 'This browser cannot receive notifications.'
   if (Notification.permission === 'denied')
