@@ -45,8 +45,7 @@ export function markRead(id?: string): void {
 export function watchForNews(): () => void {
   const looking = poll(load, () => 20_000, { whenHidden: isDesktop })
   const opening = isDesktop ? onDesktopOpen(path => location.hash = path) : undefined
-  if (isDesktop && popups.value)
-    void allowedOnMac()
+  void allowedOnMac()
   const onMessage = ({ data }: MessageEvent) => {
     if (data.type === 'open')
       location.hash = data.path
@@ -67,7 +66,10 @@ export function watchForNews(): () => void {
 }
 
 const refusedOnMac = ref(false)
-async function allowedOnMac() {
+/** Asked again whenever the bell opens: the answer can change in System Settings. */
+export async function allowedOnMac() {
+  if (!isDesktop || !onThisMac.value)
+    return
   refusedOnMac.value = !await desktopMayNotify().catch(() => false)
 }
 
@@ -83,7 +85,7 @@ async function share(subscription: PushSubscription) {
 export async function setPopups(on: boolean): Promise<void> {
   if (isDesktop) {
     onThisMac.value = on
-    return on ? allowedOnMac() : undefined
+    return allowedOnMac()
   }
   // Asked first: Safari only allows it directly after the click.
   if (on && await Notification.requestPermission() !== 'granted')
@@ -111,7 +113,7 @@ export async function stopPush(): Promise<void> {
 /** Why notifications cannot be turned on here, if they cannot. A browser remembers a refusal, and asking again does nothing. */
 export function popupsBlocked(): string | undefined {
   if (isDesktop)
-    return refusedOnMac.value ? 'macOS blocks these. Allow better-pr in System Settings, Notifications.' : undefined
+    return onThisMac.value && refusedOnMac.value ? 'macOS blocks these. Allow better-pr in System Settings, Notifications.' : undefined
   if (!canPush())
     return 'This browser cannot receive notifications.'
   if (Notification.permission === 'denied')

@@ -1,7 +1,7 @@
 //! Notifications through Apple's current API. The older one behind tauri-plugin-notification shows nothing
 //! on current macOS, reports no error, and leaves the app marked as not allowed to notify.
 
-use std::sync::Mutex;
+use std::{ptr::NonNull, sync::Mutex};
 
 use block2::{DynBlock, RcBlock};
 use objc2::{define_class, msg_send, rc::Retained, runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject}, AnyThread, DefinedClass};
@@ -67,13 +67,19 @@ fn once<T: Send + 'static>() -> (impl Fn(T) + 'static, tokio::sync::oneshot::Rec
 }
 
 /// Whether macOS lets better-pr notify. Asks the person the first time, and never again after that.
+/// The setting has the last word: a question left unanswered comes back as a no, and can be allowed later.
 #[tauri::command]
 pub async fn may_notify() -> Result<bool, String> {
     let (answer, answered) = once();
     center()?.requestAuthorizationWithOptions_completionHandler(
         UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
-        &RcBlock::new(move |allowed: Bool, _: *mut NSError| answer(allowed.as_bool())),
+        &RcBlock::new(move |_: Bool, _: *mut NSError| answer(())),
     );
+    answered.await.map_err(crate::text)?;
+    let (answer, answered) = once();
+    center()?.getNotificationSettingsWithCompletionHandler(&RcBlock::new(move |settings: NonNull<UNNotificationSettings>| {
+        answer(unsafe { settings.as_ref() }.authorizationStatus() == UNAuthorizationStatus::Authorized)
+    }));
     answered.await.map_err(crate::text)
 }
 

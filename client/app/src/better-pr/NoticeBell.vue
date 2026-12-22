@@ -4,7 +4,7 @@ import IconButton from '../components/IconButton.vue'
 import { formatTimeAgo } from '../i18n/time-ago'
 import { messageOf } from './api'
 import { desktopOpensAtLogin, desktopSetOpensAtLogin, isDesktop } from './desktop'
-import { markRead, notices, popups, popupsBlocked, setPopups, unread } from './notices'
+import { allowedOnMac, markRead, notices, popups, popupsBlocked, setPopups, unread } from './notices'
 
 const open = ref(false)
 const blocked = ref(popupsBlocked())
@@ -23,7 +23,10 @@ async function change(task: () => Promise<void>) {
   switching.value = false
 }
 // macOS or the browser may have been told otherwise since.
-watch(open, () => blocked.value = popupsBlocked())
+watch(open, async () => {
+  await allowedOnMac()
+  blocked.value = popupsBlocked()
+})
 const atLogin = ref(false)
 if (isDesktop)
   void desktopOpensAtLogin().then(on => atLogin.value = on, () => {})
