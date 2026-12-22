@@ -291,7 +291,7 @@ async function route(req, res) {
     const item = await getRequest(ctx, user.id, provider, repo, number);
     if (path === '/api/review') return send(res, 200, await getReview(ctx, user.id, item));
     const check = await checks(ctx, user.id, provider, repo, item.headSHA);
-    if (check.state === 'missing') check.expected = await usesChecks(ctx, user.id, provider, repo, item.target, 'request');
+    if (check.state === 'missing' && heldByChecks(item, check)) check.expected = await usesChecks(ctx, user.id, provider, repo, item.target, 'request');
     return send(res, 200, { ...item, checks: check, heldByChecks: heldByChecks(item, check), verifiedAt: Date.now() });
   }
   if (path === '/api/discussion' && req.method === 'GET') {
@@ -444,11 +444,9 @@ async function route(req, res) {
       throw problem('This run has no completed merge to recheck', 409);
     const branch = run.destination === 'prod' ? run.promote_to : run.target;
     const expected = run.destination === 'prod' ? run.promotion_sha : run.merged_sha;
-    const actual = await branchSHA(ctx, user.id, run.provider, run.repo, branch);
-    if (actual !== expected) throw problem(`${branch} moved since this run. Inspect its current state on the provider.`, 409);
-    const check = await checks(ctx, user.id, run.provider, run.repo, actual);
-    if (check.state !== 'passed') throw problem(`${branch} checks are ${check.state}. The run remains failed until verification passes.`, 409);
-    const complete = transition(db, run.id, 'done', `${branch} checks passed on recheck.`,
+    const check = await checks(ctx, user.id, run.provider, run.repo, expected);
+    if (!['passed', 'manual', 'skipped'].includes(check.state)) throw problem(`${branch} checks are ${check.state}.`, 409);
+    const complete = transition(db, run.id, 'done', check.state === 'passed' ? `Merged into ${branch}; checks passed.` : `Merged into ${branch}.`,
       { outcome: run.destination === 'prod' ? 'live_prod' : 'merged_dev', error: null });
     return send(res, 200, runView(complete));
   }

@@ -24,8 +24,10 @@ test('shipping gate distinguishes draft, conflict, failed, pending and missing c
   assert.match(gate(item, { state: 'failed' }), /failed/);
   assert.equal(gate(item, { state: 'pending' }), 'waiting');
   assert.equal(gate(item, { state: 'missing' }), 'missing');
-  assert.match(gate(item, { state: 'manual' }), /manual/);
-  assert.match(gate(item, { state: 'skipped' }), /skipped/);
+  for (const state of ['manual', 'skipped']) {
+    assert.equal(gate(item, { state }), null, 'the provider allows it');
+    assert.match(gate({ ...item, mergeable: false, mergeStatus: 'ci_must_pass' }, { state }), new RegExp(state));
+  }
   assert.equal(gate(item, { state: 'passed' }), null);
   // GitHub says "blocked" and GitLab "ci_must_pass" both while required checks run and once they are refused.
   for (const mergeStatus of ['blocked', 'ci_must_pass']) {

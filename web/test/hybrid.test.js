@@ -277,7 +277,6 @@ test('a repository without checks merges on the second look, not after five minu
   const { app, db, gitlab, desktop } = await setup(t);
   const call = await desktop();
   gitlab.state.noChecks = true;
-  assert.equal((await (await call(`/api/status?${request}`)).json()).checks.expected, false);
   assert.equal((await call('/api/runs', 'POST', ship)).status, 201);
   const step = async () => { db.exec('UPDATE runs SET next_check_at=0'); await app.due(); return { ...db.prepare('SELECT state, error FROM runs').get() }; };
   assert.equal((await step()).state, 'waiting_source', 'checks can be seconds late');
@@ -291,13 +290,14 @@ test('checks that never came stop a merge, but do not turn a finished one into a
   const call = await desktop(), step = async () => { db.exec('UPDATE runs SET next_check_at=0'); await app.due(); return db.prepare('SELECT state FROM runs ORDER BY created_at DESC, rowid DESC').get().state; };
   const late = () => db.exec('UPDATE runs SET no_ci_since=1');
   const pipelines = gitlab.state.pipelines;
-  gitlab.state.pipelines = {};
+  gitlab.state.pipelines = {}; gitlab.state.mergeStatus = 'ci_must_pass';
+  assert.equal((await (await call(`/api/status?${request}`)).json()).checks.expected, true);
   await call('/api/runs', 'POST', ship);
   await step(); assert.equal(await step(), 'waiting_source', 'this repository has checks, so wait for them');
   late(); assert.equal(await step(), 'failed');
   assert.equal(gitlab.state.merged, false);
 
-  gitlab.state.pipelines = pipelines; gitlab.state.requestChecksOnly = true;
+  gitlab.state.pipelines = pipelines; gitlab.state.mergeStatus = 'mergeable'; gitlab.state.requestChecksOnly = true;
   await call('/api/runs', 'POST', ship);
   assert.equal(await step(), 'waiting_target');
   await step(); assert.equal(await step(), 'done');
@@ -307,7 +307,6 @@ test('pipelines on some other branch do not make a request wait for checks that 
   const { app, db, gitlab, desktop } = await setup(t);
   const call = await desktop(), step = async () => { db.exec('UPDATE runs SET next_check_at=0'); await app.due(); return db.prepare('SELECT state FROM runs').get().state; };
   gitlab.state.pushChecksOnly = true; delete gitlab.state.pipelines[gitlab.state.head];
-  assert.equal((await (await call(`/api/status?${request}`)).json()).checks.expected, false);
   await call('/api/runs', 'POST', ship);
   assert.equal(await step(), 'waiting_source', 'checks can be seconds late');
   assert.equal(await step(), 'waiting_target');
@@ -386,6 +385,40 @@ test('GitLab is told both numbers of an unchanged line, also outside the hunks',
   const patch = '@@ -10,3 +10,4 @@\n a\n-b\n+c\n+d\n e\n@@ -30,2 +31,2 @@\n f\n-g\n+h\n';
   assert.deepEqual([[ 'additions', 5 ], ['additions', 11], ['deletions', 11], ['additions', 13], ['deletions', 12], ['additions', 20], ['additions', 32], ['additions', 40]].map(x => gitlabLine(patch, ...x)),
     [{ old_line: 5, new_line: 5 }, { new_line: 11 }, { old_line: 11 }, { old_line: 12, new_line: 13 }, { old_line: 12, new_line: 13 }, { old_line: 19, new_line: 20 }, { new_line: 32 }, { old_line: 39, new_line: 40 }]);
+});
+
+// Each of these once showed up in red after, or instead of, a perfectly good merge.
+for (const [name, during, ending] of [
+  ['its pipeline is skipped', state => { state.pipelineStatus = 'skipped'; }, 'Merged into dev. Its pipeline was skipped.'],
+  ['its pipeline ends in a manual step', state => { state.pipelineStatus = 'manual'; }, 'Merged into dev. Its pipeline waits for someone to start a manual step.'],
+  ['a newer merge cancels its pipeline', state => { state.pipelineStatus = 'canceled'; }, /^Merged into dev. Its checks were canceled/],
+  ['someone else merges into the branch meanwhile', state => { state.branches.dev = '8'.repeat(40); }, 'Merged into dev; checks passed.'],
+  ['GitLab is busy for a moment', state => { state.refuse = [429, 503]; }, 'Merged into dev; checks passed.'],
+]) test(`a merge is done when ${name}`, async t => {
+  const { app, db, gitlab, desktop } = await setup(t);
+  const call = await desktop(), step = async () => { db.exec('UPDATE runs SET next_check_at=0'); await app.due(); return db.prepare('SELECT state FROM runs').get().state; };
+  await call('/api/runs', 'POST', ship);
+  for (let i = 0; i < 3 && !gitlab.state.merged; i++) await step();
+  during(gitlab.state);
+  for (let i = 0; i < 4; i++) await step();
+  const { state, message } = db.prepare('SELECT state, message FROM run_events ORDER BY id DESC').get();
+  assert.equal(state, 'done'); assert.match(message, ending instanceof RegExp ? ending : new RegExp(`^${ending}$`));
+});
+
+test('a merge survives GitLab refusing for a moment, and one done elsewhere counts as done', async t => {
+  const { app, db, gitlab, desktop } = await setup(t);
+  const call = await desktop(), step = async () => { db.exec('UPDATE runs SET next_check_at=0'); await app.due(); return db.prepare('SELECT state FROM runs ORDER BY rowid DESC').get().state; };
+  gitlab.state.refuseMerge = [405, 429];
+  await call('/api/runs', 'POST', ship);
+  for (let i = 0; i < 6; i++) await step();
+  assert.deepEqual([await step(), gitlab.state.merged], ['done', true]);
+
+  gitlab.state.merged = false; gitlab.state.mergeStatus = 'checking';
+  await call('/api/runs', 'POST', ship);
+  assert.equal(await step(), 'waiting_source');
+  gitlab.state.merged = true;
+  for (let i = 0; i < 3; i++) await step();
+  assert.equal(await step(), 'done');
 });
 
 test('a pushed branch is offered until it has a request', async t => {

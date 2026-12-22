@@ -11,6 +11,8 @@ export const heldByChecks = (item, check) => ['blocked', 'ci_must_pass'].include
 export function gate(item, check) {
   if (item.draft) return 'This request is a draft. Mark it ready on the provider first.';
   if (check.state === 'failed') return 'A required check failed. Fix it and push a new commit.';
+  // The provider has the last word on whether these stand in the way.
+  if (item.mergeable === true && ['manual', 'skipped'].includes(check.state)) return null;
   if (check.state === 'manual') return 'A manual pipeline action is waiting on the provider.';
   if (check.state === 'skipped') return 'The pipeline was skipped. Verify the provider checks before shipping.';
   if (item.mergeable === false && !heldByChecks(item, check)) return cannotMerge(item);
@@ -20,13 +22,22 @@ export function gate(item, check) {
 }
 
 export function makeEngine(ctx) {
-  const busy = new Set();
+  const busy = new Set(), misses = new Map();
   async function process(run) {
     if (terminal.has(run.state) || busy.has(run.id)) return;
     busy.add(run.id);
     try {
       await advance(ctx, run);
+      misses.delete(run.id);
     } catch (error) {
+      // Busy, unreachable, or still working out whether it can merge: try again before giving up.
+      const missed = (misses.get(run.id) || 0) + 1;
+      if (missed < 10 && (!error.status || error.status >= 500 || [405, 429].includes(error.status))) {
+        if (!error.status) console.error(error);
+        misses.set(run.id, missed);
+        return schedule(ctx.db, run.id);
+      }
+      misses.delete(run.id);
       const message = error.reconnect ? error.message : error.status === 401 || error.status === 403
         ? `Authorization lost. ${error.message} Reconnect the shipping account.`
         : `Could not verify or advance the run: ${error.message}`;
@@ -50,10 +61,10 @@ async function advance(ctx, run) {
   if (run.state === 'waiting_source' || run.state === 'merging_target') {
     const item = await getRequest(ctx, owner, run.provider, run.repo, run.number);
     if (item.merged) {
-      if (run.state === 'waiting_source') return confirm(ctx, run, `The request was merged outside this run. Review ${run.target} on the provider.`);
+      if (run.state === 'waiting_source' && run.destination === 'prod') return confirm(ctx, run, `The request was merged outside this run. Review ${run.target} on the provider.`);
       const current = await branchSHA(ctx, owner, run.provider, run.repo, run.target);
       const sha = run.merged_sha || item.mergeCommitSHA || current;
-      if (current !== sha) return confirm(ctx, run, `${run.target} moved after the request merged. Review its current head.`);
+      if (run.destination === 'prod' && current !== sha) return confirm(ctx, run, `${run.target} moved after the request merged. Review its current head.`);
       transition(db, run.id, 'waiting_target', `Merged into ${run.target}. Waiting for its checks.`,
         { merged_sha: sha, expected_dev_sha: run.destination === 'prod' ? sha : null, no_ci_since: null });
       return;
@@ -83,25 +94,25 @@ async function advance(ctx, run) {
         { merged_sha: sha, expected_dev_sha: run.destination === 'prod' ? sha : null, no_ci_since: null });
     } catch (error) {
       // A network error can occur after the provider accepts the merge. Keep the run reconcilable.
-      if (error.status && error.status < 500) throw error;
+      if (error.status && error.status < 500) {
+        // Refused for now, so nothing merged: go back to where a retry starts from.
+        if ([405, 429].includes(error.status)) transition(db, run.id, 'waiting_source', `Not merged yet: ${error.message}. Trying again.`);
+        throw error;
+      }
       schedule(db, run.id, 15_000);
     }
     return;
   }
 
+  if (run.state === 'waiting_target' && run.destination === 'dev') return settle(ctx, run, run.target, run.merged_sha, 'merged_dev');
   if (run.state === 'waiting_target') {
     const current = await branchSHA(ctx, owner, run.provider, run.repo, run.target);
     if (current !== run.merged_sha) return confirm(ctx, run, `${run.target} moved after the merge. Review the new branch head before continuing.`);
     const check = await look(ctx, run, current);
     if (['failed','manual','skipped'].includes(check.state)) return fail(ctx, run, `${run.target} checks are ${check.state}. The merge remains on ${run.target}; inspect the provider.`);
     const unchecked = check.state === 'missing';
-    if (run.destination === 'dev' && unchecked) return finishUnchecked(ctx, run, run.target, 'merged_dev');
     if (unchecked && !await runsWithoutChecks(ctx, run, run.target, 'push')) return waitForCI(ctx, run, `${run.target} checks have not appeared yet.`);
     if (check.state === 'pending') return schedule(db, run.id);
-    if (run.destination === 'dev') {
-      transition(db, run.id, 'done', `Merged into ${run.target}; checks passed.`, { outcome: 'merged_dev' });
-      return;
-    }
     const devSHA = await branchSHA(ctx, owner, run.provider, run.repo, run.target);
     if (devSHA !== run.expected_dev_sha) return confirm(ctx, run, `${run.target} changed since the preview. Review it again before continuing.`);
     transition(db, run.id, 'creating_promotion', `${run.target} ${unchecked ? 'has no checks' : 'checks passed'}. Opening the request into ${run.promote_to}.`);
@@ -161,15 +172,18 @@ async function advance(ctx, run) {
     return;
   }
 
-  if (run.state === 'waiting_prod') {
-    const current = await branchSHA(ctx, owner, run.provider, run.repo, run.promote_to);
-    if (current !== run.promotion_sha) return confirm(ctx, run, `${run.promote_to} moved after the merge. Check its current head.`);
-    const check = await look(ctx, run, current);
-    if (['failed','manual','skipped'].includes(check.state)) return fail(ctx, run, `${run.promote_to} checks are ${check.state}. The merge remains on ${run.promote_to}; inspect the provider.`);
-    if (check.state === 'missing') return finishUnchecked(ctx, run, run.promote_to, 'live_prod');
-    if (check.state === 'pending') return schedule(db, run.id);
-    transition(db, run.id, 'done', `${run.promote_to} checks passed. Shipping is complete.`, { outcome: 'live_prod' });
-  }
+  if (run.state === 'waiting_prod') return settle(ctx, run, run.promote_to, run.promotion_sha, 'live_prod');
+}
+
+/** The last merge is in, and stays in: what its own commit's checks say decides how the run ends, not where the branch went since. */
+async function settle(ctx, run, branch, sha, outcome) {
+  const check = await look(ctx, run, sha);
+  if (check.state === 'pending') return schedule(ctx.db, run.id);
+  if (check.state === 'missing') return finishUnchecked(ctx, run, branch, outcome);
+  const canceled = check.state === 'failed' && check.entries.filter(x => x.state === 'failed').every(x => /^cancell?ed$/.test(x.raw));
+  if (check.state === 'failed' && !canceled) return fail(ctx, run, `Merged into ${branch}, but its checks failed.`);
+  transition(ctx.db, run.id, 'done', `Merged into ${branch}${canceled ? '. Its checks were canceled, usually because a newer merge took over.'
+    : check.state === 'manual' ? '. Its pipeline waits for someone to start a manual step.' : check.state === 'skipped' ? '. Its pipeline was skipped.' : '; checks passed.'}`, { outcome });
 }
 
 /** Reads the checks, and keeps them with the run so people can see what it is waiting for. */
@@ -185,9 +199,13 @@ async function notReady(ctx, run, item, check) {
   if (!reason) return false;
   if (reason === 'waiting') schedule(ctx.db, run.id);
   else if (reason !== 'missing') fail(ctx, run, reason);
-  else if (!await runsWithoutChecks(ctx, run, item.target, 'request')) waitForCI(ctx, run, 'Source checks have not appeared yet.');
-  else if (item.mergeable === false) fail(ctx, run, cannotMerge(item));
-  else return false;
+  // Ready according to the provider. Checks can be seconds late after a push, so look twice, then merge.
+  else if (item.mergeable) {
+    if (run.no_ci_since) return false;
+    waitForCI(ctx, run, '', 10_000);
+  }
+  else if (!await runsWithoutChecks(ctx, run, item.target, 'request')) waitForCI(ctx, run, 'It needs checks to pass, and none have started.');
+  else fail(ctx, run, cannotMerge(item));
   return true;
 }
 
@@ -203,11 +221,11 @@ async function finishUnchecked(ctx, run, branch, outcome) {
   transition(ctx.db, run.id, 'done', `Merged into ${branch}. No checks ran on it.`, { outcome });
 }
 
-function waitForCI(ctx, run, message) {
+function waitForCI(ctx, run, message, delay) {
   const since = run.no_ci_since || Date.now();
-  if (Date.now() - since > NO_CI_GRACE_MS) return fail(ctx, run, `${message} Verification timed out; inspect the provider.`);
+  if (Date.now() - since > NO_CI_GRACE_MS) return fail(ctx, run, `${message} better-pr stopped waiting after 5 minutes.`);
   ctx.db.prepare('UPDATE runs SET no_ci_since=? WHERE id=?').run(since, run.id);
-  schedule(ctx.db, run.id);
+  schedule(ctx.db, run.id, delay);
 }
 
 function fail(ctx, run, message) { transition(ctx.db, run.id, 'failed', message, { outcome: 'failed', error: message }); }

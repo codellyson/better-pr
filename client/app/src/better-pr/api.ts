@@ -29,7 +29,7 @@ export interface RequestStatus extends RequestItem {
   mergeStatus?: string
   /** The provider only refuses because required checks have not finished. */
   heldByChecks?: boolean
-  /** `expected` comes with `missing`: whether checks normally run here. */
+  /** `expected` comes with `missing` when the provider holds the request: whether checks normally run here. */
   checks: { state: CheckState, expected?: boolean, entries: { name: string, state: string }[] }
 }
 

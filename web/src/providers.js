@@ -336,7 +336,7 @@ export async function checks(ctx, memberId, provider, repo, sha) {
       api(ctx.db, ctx.cipher, ctx.config, memberId, provider, `/repos/${repo}/commits/${sha}/check-runs?per_page=100`),
     ]);
     const entries = [ ...(status.statuses || []).length ? [{ name: 'Commit statuses', state: status.state === 'success' ? 'passed' : status.state === 'pending' ? 'pending' : 'failed' }] : [],
-      ...(runs.check_runs || []).map(x => ({ name: x.name, running: x.status === 'in_progress', state: x.status !== 'completed' ? 'pending' : x.conclusion === 'success' || x.conclusion === 'neutral' || x.conclusion === 'skipped' ? 'passed' : 'failed' })) ];
+      ...(runs.check_runs || []).map(x => ({ name: x.name, running: x.status === 'in_progress', raw: x.conclusion, state: x.status !== 'completed' ? 'pending' : x.conclusion === 'success' || x.conclusion === 'neutral' || x.conclusion === 'skipped' ? 'passed' : 'failed' })) ];
     return checkSummary(entries);
   }
   const rows = await api(ctx.db, ctx.cipher, ctx.config, memberId, provider, `/projects/${enc(repo)}/pipelines?sha=${sha}&per_page=20`);

@@ -80,6 +80,7 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
     const me = token.startsWith('token-') && state.people.find(p => p.username === state.sessions.get(token));
     if (!me) return send({ message: '401 Unauthorized' }, 401);
 
+    if (state.refuse?.length) return send({ message: 'Try later' }, state.refuse.shift());
     const api = path.replace('/api/v4', ''), mr = '/projects/team%2Fapp/merge_requests';
     if (api === '/user') return send(me);
     if (path.includes('team%2Fapp') && !me.access) return send({ message: '404 Project Not Found' }, 404);
@@ -142,6 +143,7 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
     }
     if (api === `${mr}/12/diffs`) return paged(state.files);
     if (api === `${mr}/12/commits`) return paged(request.commits || [{ id: state.head, title: 'Fix totals', message: 'Fix totals\n', author_name: 'Ada', created_at: '2026-12-15T09:00:00Z' }]);
+    if (api === `${mr}/12/merge` && state.refuseMerge?.length) return send({ message: 'Method Not Allowed' }, state.refuseMerge.shift());
     if (api === `${mr}/12/merge` && req.method === 'PUT') {
       if (JSON.parse(body).sha !== state.head) return send({ message: 'SHA does not match HEAD of source branch' }, 409);
       state.merged = true; state.branches[target] = sha('c'); state.pipelines[sha('c')] = Date.now();
@@ -163,7 +165,7 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
       }
       if (at.searchParams.get('sha') === sha('7')) return send(state.noChecks || state.pushChecksOnly ? [] : [{ id: 800, status: 'success' }]);
       const started = state.noChecks || (state.requestChecksOnly && at.searchParams.get('sha') === sha('c')) ? undefined : state.pipelines[at.searchParams.get('sha')];
-      return send(started === undefined ? [] : [{ id: 900, status: Date.now() - started >= pipelineMs ? 'success' : 'running' }]);
+      return send(started === undefined ? [] : [{ id: 900, status: state.pipelineStatus || (Date.now() - started >= pipelineMs ? 'success' : 'running') }]);
     }
     if (api === '/projects/team%2Fapp/repository/compare' && at.searchParams.get('to') === 'feat/coupons') return send({ commits: [{ id: state.branches['feat/coupons'], title: 'Add coupon codes', message: 'Add coupon codes\n\nOne per order.' }] });
     if (api === '/projects/team%2Fapp/repository/compare') return send({ commits: [{ id: sha('f'), title: `Earlier change on ${target}`, message: `Earlier change on ${target}\n\nWhy it changed.` }] });

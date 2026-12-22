@@ -46,3 +46,26 @@ test('production run merges the way the repository allows, and records it as the
     assert.equal(promoted.promotion_number,99);
   } finally { globalThis.fetch = original; }
 });
+
+test('a request GitHub calls ready merges, even where a build on the branch suggests requests are checked too', async () => {
+  const db = openDatabase(':memory:'), cipher = tokenCipher('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=');
+  db.prepare('INSERT INTO members VALUES(?,?,?)').run('person','Ada',Date.now());
+  db.prepare('INSERT INTO identities(provider,provider_id,member_id,login,access_token) VALUES(?,?,?,?,?)').run('github','123','person','ada',cipher.encrypt('test-token'));
+  const run = createRun(db, { provider:'github',repo:'team/app',number:12,destination:'dev',target:'dev',source:'feature',title:'Fix cart',
+    requestURL:'https://github.com/team/app/pull/12',memberId:'person',headSHA:'head1' });
+  const original = globalThis.fetch;
+  let merged = false;
+  globalThis.fetch = async (input, options = {}) => {
+    const path = new URL(input).pathname.replace('/repos/team/app', '');
+    const build = { check_runs: [{ name: 'Workers Builds', status: 'completed', conclusion: 'success', app: { slug: 'cloudflare-workers-and-pages' } }] };
+    if (options.method === 'PUT') { merged = true; return new Response(JSON.stringify({ sha: 'merge1' })); }
+    return new Response(JSON.stringify({ '': {}, '/actions/runs': { total_count: 2 }, '/commits/dev/check-runs': build, '/commits/merge1/check-runs': build, '/commits/head1/check-runs': { check_runs: [] },
+      '/pulls/12': { number: 12, head: { ref: 'feature', sha: 'head1' }, base: { ref: 'dev' }, state: 'open', mergeable: true, mergeable_state: 'clean' } }[path] ?? { statuses: [] }));
+  };
+  try {
+    const engine = makeEngine({ db, cipher, config: { github: {}, gitlab: {} } }), step = async () => { await engine.process(db.prepare('SELECT * FROM runs').get()); return db.prepare('SELECT state FROM runs').get().state; };
+    assert.equal(await step(), 'waiting_source', 'checks can be seconds late');
+    assert.equal(await step(), 'waiting_target'); assert.ok(merged);
+    assert.equal(await step(), 'done');
+  } finally { globalThis.fetch = original; }
+});

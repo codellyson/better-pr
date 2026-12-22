@@ -30,19 +30,21 @@ export function verdictOf(status: RequestStatus): Verdict {
     return no(`Draft. Mark it ready on ${provider} first.`, 'muted')
   if (status.checks.state === 'failed')
     return no('Checks failed. Push a fix to ship this.')
-  if (status.checks.state === 'manual')
+  if (status.checks.state === 'manual' && !status.mergeable)
     return no(`A manual pipeline step is waiting on ${provider}.`)
-  if (status.checks.state === 'skipped')
+  if (status.checks.state === 'skipped' && !status.mergeable)
     return no(`The pipeline was skipped. Run it on ${provider} first.`)
   if (status.mergeable === false && !status.heldByChecks)
     return no(MERGE_STATUS[status.mergeStatus ?? ''] ?? `${provider} can't merge this yet.`)
   if (status.mergeable === null || status.checks.state === 'pending')
     return { tone: 'busy', text: 'Checks are running. better-pr merges once they pass.', canShip: true }
-  if (status.checks.state === 'missing' && status.checks.expected === false) {
+  if (status.checks.state === 'missing') {
+    if (!status.heldByChecks)
+      return { tone: 'good', text: 'Ready to merge. No checks on it.', canShip: true }
     // Held, yet nothing will ever run here: something else is missing, such as a review.
-    return status.heldByChecks ? no(MERGE_STATUS[status.mergeStatus ?? '']!) : { tone: 'good', text: 'No checks run here. Ready to merge.', canShip: true }
+    return status.checks.expected ? { tone: 'busy', text: 'Its required checks have not started. better-pr waits 5 minutes for them.', canShip: true } : no(MERGE_STATUS[status.mergeStatus ?? '']!)
   }
-  if (status.checks.state === 'missing')
-    return { tone: 'busy', text: 'No checks yet. better-pr waits 5 minutes for them, then stops.', canShip: true }
+  if (status.checks.state !== 'passed')
+    return { tone: 'good', text: 'Ready to merge', canShip: true }
   return { tone: 'good', text: 'Checks passed', canShip: true }
 }
