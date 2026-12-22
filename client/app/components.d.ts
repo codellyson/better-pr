@@ -55,6 +55,7 @@ declare module 'vue' {
     PrStatusIcon: typeof import('./src/components/diff/PrStatusIcon.vue')['default']
     ReviewCheckbox: typeof import('./src/components/diff/ReviewCheckbox.vue')['default']
     ReviewCommentCard: typeof import('./src/components/diff/ReviewCommentCard.vue')['default']
+    ReviewConversation: typeof import('./src/components/diff/ReviewConversation.vue')['default']
     ReviewProgressModal: typeof import('./src/components/diff/ReviewProgressModal.vue')['default']
     ReviewSubmitModal: typeof import('./src/components/diff/ReviewSubmitModal.vue')['default']
     ReviewSummaries: typeof import('./src/components/diff/ReviewSummaries.vue')['default']

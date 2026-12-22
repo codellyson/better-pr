@@ -62,6 +62,8 @@ export interface DiffsStoreReviews {
   readonly canWrite: boolean
   /** Set when a write got a 403 - explains why write UI disappeared mid-session. */
   readonly writeBlockedReason: string | undefined
+  /** See `ReviewsApi.gitlabRules`. */
+  readonly gitlabRules?: boolean
   /** Global persisted toggle: render existing (submitted) threads inline. Pending drafts always render. */
   readonly showThreads: boolean
   setShowThreads: (value: boolean) => void

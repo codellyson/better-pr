@@ -89,6 +89,8 @@ export interface Viewer {
  * Writes throw the `writeForbidden` diagnostic when the credentials may not write here.
  */
 export interface ReviewsApi {
+  /** Where the source differs from GitHub: no "Request changes", and authors may approve their own request. */
+  gitlabRules?: boolean
   fetch: () => Promise<ReviewData>
   /** `single` posts at once; `review` starts the viewer's pending review, or adds to `pendingReview` when given. */
   addComment: (input: { target: ReviewDraftTarget, body: string, mode: 'single' | 'review', headSha: string, pendingReview?: { nodeId: string } }) => Promise<void>
@@ -97,7 +99,7 @@ export interface ReviewsApi {
   deleteComment: (commentId: number) => Promise<void>
   resolveThread: (threadId: string) => Promise<void>
   /** Submits `pendingReview` when given, else a review with no draft comments. */
-  submitReview: (verdict: ReviewVerdict, body: string, pendingReview?: { id: number }) => Promise<void>
+  submitReview: (verdict: ReviewVerdict, body: string, pendingReview?: { id: number }, headSha?: string) => Promise<void>
   discardPendingReview: (pendingReview: { id: number }) => Promise<void>
 }
 

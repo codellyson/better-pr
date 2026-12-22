@@ -120,7 +120,7 @@ export async function accessTo(ctx, memberId, provider, repo) {
 }
 
 // Both providers cap a listing at 100 rows a page; GitHub stops a file listing at 3000.
-async function allPages(ctx, memberId, provider, path) {
+export async function allPages(ctx, memberId, provider, path) {
   const rows = [];
   for (let page = 1; page <= 30; page++) {
     const { value, headers } = await call(ctx.db, ctx.cipher, ctx.config, memberId, provider, `${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`);

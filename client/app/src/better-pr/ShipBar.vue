@@ -85,6 +85,15 @@ const setOpen = (open: boolean) => act(async () => {
   await check()
 })
 
+const reviews = computed(() => props.store.reviews)
+const mine = computed(() => !!reviews.value?.viewerLogin && reviews.value.viewerLogin === props.store.diff?.author?.name)
+/** This person's last word on it: a later comment does not take an approval back. */
+const approved = computed(() => reviews.value?.summaries.findLast(summary => summary.author?.login === reviews.value!.viewerLogin && summary.state !== 'commented')?.state === 'approved')
+const approve = () => act(async () => {
+  await reviews.value!.submitReview('APPROVE', '')
+  await check()
+})
+
 const stop = () => act(async () => {
   await api(`/api/runs/${run.value!.id}/stop`, 'POST')
   await loadRuns()
@@ -143,6 +152,12 @@ const TONE = { good: 'bg-success', busy: 'bg-warning', bad: 'bg-error', muted: '
         </UButton>
         <UButton v-else-if="status && !status.merged" color="neutral" variant="ghost" :disabled="busy" @click="setOpen(false)">
           Close
+        </UButton>
+        <span v-if="approved && !status?.merged" class="flex items-center gap-1 text-muted">
+          <UIcon name="i-ph-check-circle-duotone" class="text-success" />You approved
+        </span>
+        <UButton v-else-if="reviews?.canWrite && !reviews.isLoading && !mine && !outdated && status?.state !== 'closed' && status && !status.merged" color="neutral" variant="outline" :disabled="busy" @click="approve()">
+          {{ reviews.pendingCommentCount ? `Approve and send ${reviews.pendingCommentCount} ${reviews.pendingCommentCount === 1 ? 'comment' : 'comments'}` : 'Approve' }}
         </UButton>
         <UButton v-if="outdated" :loading="store.isLoading" @click="store.refresh()">
           Show new commits

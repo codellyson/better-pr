@@ -3,6 +3,7 @@ import { createSession, sessionFor, createRun, transition } from './store.js';
 import { bearer, cookie, digest, randomToken, readCookie, requireSameOrigin, safeEqual, tokenCipher } from './security.js';
 import { saveAccount } from './accounts.js';
 import { accessTo, activeTeamRepositories, api, branchSHA, checks, compareBranches, createRequest, defaultBranch, exchangeCode, getFile, getRequest, getReview, gitlabPushes, listRepositories, oauthURL, openRequests, PROVIDER_NAME, providerUser, pushedBranches, searchBranches, setRequestOpen, usesChecks } from './providers.js';
+import { changeDiscussion, getDiscussion } from './discussion.js';
 import { heldByChecks, makeEngine } from './engine.js';
 import { deliveryId, verifyWebhook } from './webhooks.js';
 
@@ -292,6 +293,29 @@ async function route(req, res) {
     const check = await checks(ctx, user.id, provider, repo, item.headSHA);
     if (check.state === 'missing') check.expected = await usesChecks(ctx, user.id, provider, repo, item.target, 'request');
     return send(res, 200, { ...item, checks: check, heldByChecks: heldByChecks(item, check), verifiedAt: Date.now() });
+  }
+  if (path === '/api/discussion' && req.method === 'GET') {
+    const provider = url.searchParams.get('provider'), repo = url.searchParams.get('repo'), number = Number(url.searchParams.get('number'));
+    requireRepo(provider, repo);
+    if (!Number.isSafeInteger(number) || number <= 0) throw problem('Invalid request number');
+    return send(res, 200, await getDiscussion(ctx, user.id, provider, repo, number));
+  }
+  if (path === '/api/discussion' && req.method === 'POST') {
+    mutation(req, user);
+    const input = JSON.parse((await bodyOf(req)).toString('utf8'));
+    const { provider, repo, number, action } = input, body = String(input.body ?? '').trim(), id = value => Number.isSafeInteger(value) && value !== 0;
+    requireRepo(provider, repo);
+    if (!id(number) || number < 0) throw problem('Invalid request number');
+    const valid = {
+      comment: () => typeof input.target?.path === 'string' && ['additions', 'deletions'].includes(input.target.side) && id(input.target.line) && /^[0-9a-f]{40,64}$/.test(input.headSHA),
+      reply: () => id(input.id), edit: () => id(input.id), delete: () => id(input.id), resolve: () => typeof input.threadId === 'string',
+      submit: () => ['APPROVE', 'REQUEST_CHANGES', 'COMMENT'].includes(input.verdict) && /^[0-9a-f]{40,64}$/.test(input.headSHA) && (!input.pendingId || id(input.pendingId)),
+      discard: () => id(input.pendingId),
+    };
+    if (!Object.hasOwn(valid, action) || !valid[action]()) throw problem('Invalid review');
+    if (['comment', 'reply', 'edit'].includes(action) && !body) throw problem('Write a comment first');
+    await changeDiscussion(ctx, user.id, provider, repo, number, { ...input, body });
+    return send(res, 200, { ok: true });
   }
   if (path === '/api/file' && req.method === 'GET') {
     const provider = url.searchParams.get('provider'), repo = url.searchParams.get('repo');

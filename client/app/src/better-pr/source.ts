@@ -1,4 +1,4 @@
-import type { DiffSource, DiffsPayload, FileChange, PullRequestState } from '@pulls.review/core/types'
+import type { DiffSource, DiffsPayload, FileChange, PullRequestState, ReviewData, ReviewsApi } from '@pulls.review/core/types'
 import type { RequestRef } from '../source-routes'
 import type { RequestItem, RequestStatus } from './api'
 import { parseHunks } from '@pulls.review/core/patch-parser'
@@ -73,6 +73,23 @@ export async function toPayload(ref: RequestRef, review: ReviewResponse): Promis
   }
 }
 
+/** Comments and approvals, written by the server as the signed-in person. */
+function createReviews({ provider, repo, number }: RequestRef, query: string): ReviewsApi {
+  const change = (action: string, input: object) => api<void>('/api/discussion', 'POST', { provider, repo, number: Number(number), action, ...input })
+  return {
+    gitlabRules: provider === 'gitlab',
+    fetch: () => api<ReviewData>(`/api/discussion?${query}`),
+    addComment: ({ target, body, mode, headSha, pendingReview }) =>
+      change('comment', { target, body, draft: mode === 'review', headSHA: headSha, pendingNodeId: pendingReview?.nodeId }),
+    reply: (id, body) => change('reply', { id, body }),
+    editComment: (id, body) => change('edit', { id, body }),
+    deleteComment: id => change('delete', { id }),
+    resolveThread: threadId => change('resolve', { threadId }),
+    submitReview: (verdict, body, pendingReview, headSHA) => change('submit', { verdict, body, pendingId: pendingReview?.id, headSHA }),
+    discardPendingReview: ({ id }) => change('discard', { pendingId: id }),
+  }
+}
+
 /** A GitHub or GitLab request, read through the better-pr server with the signed-in person's account. */
 export function createRequestSource(ref: RequestRef): DiffSource {
   const query = requestQuery(ref)
@@ -81,6 +98,11 @@ export function createRequestSource(ref: RequestRef): DiffSource {
     key: async () => `${session.value?.member?.id}:${serializeRef(ref)}`,
     fetch: async () => toPayload(ref, await api<ReviewResponse>(`/api/review?${query}`)),
     fingerprint: async () => (await api<RequestStatus>(`/api/status?${query}`)).headSHA,
+    viewer: async () => {
+      const login = session.value?.identities?.find(identity => identity.provider === ref.provider)?.login
+      return login ? { login, canWrite: true } : undefined
+    },
+    reviews: createReviews(ref, query),
     loadFile: async (path, sha) => {
       const params = new URLSearchParams({ provider: ref.provider, repo: ref.repo, path, ref: sha })
       return (await api<{ content: string | null }>(`/api/file?${params}`)).content ?? undefined

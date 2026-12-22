@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { gitlabLine } from '../src/discussion.js';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import test from 'node:test';
@@ -337,6 +338,54 @@ test('the inbox reads GitLab once per group, and says when GitLab is busy', asyn
   assert.equal(gitlab.state.groupReads, 1, 'two repositories in one group, one call');
   gitlab.state.busy = true;
   assert.deepEqual((await (await call('/api/requests')).json()).errors, ['team/app: GitLab is busy, try again in a minute', 'team/site: GitLab is busy, try again in a minute']);
+});
+
+test('someone comments on a line, answers, resolves and approves without leaving better-pr', async t => {
+  const { gitlab, desktop, db } = await setup(t);
+  gitlab.state.discussions = [{ id: 'd1', individual_note: true, notes: [{ id: 1, body: 'Is this ready?', author: { username: 'ada' }, created_at: '2026-12-16T09:00:00Z', system: false, resolvable: false }] },
+    { id: 'd2', notes: [{ id: 2, body: 'assigned to @ada', system: true }] }];
+  const call = await desktop('sam'), headSHA = gitlab.state.head, on = { provider: 'gitlab', repo: 'team/app', number: 12 };
+  const read = async () => (await call(`/api/discussion?${request}`)).json();
+  const change = async (action, input, status = 200) => { const answer = await call('/api/discussion', 'POST', { ...on, action, ...input }); assert.equal(answer.status, status); return answer.json(); };
+  const target = { path: 'src/cart.js', side: 'additions', line: 1 };
+
+  assert.deepEqual((await read()).threads.map(x => [x.path, x.line, x.comments[0].body]), [['', undefined, 'Is this ready?']], 'system notes are left out');
+  await change('reply', { id: 1, body: 'Almost' });
+  await change('comment', { target, headSHA, body: 'Rename this', draft: false });
+  assert.deepEqual(gitlab.state.discussions.at(-1).notes[0].position, { position_type: 'text', base_sha: 'b'.repeat(40), start_sha: 'd'.repeat(40), head_sha: headSHA,
+    old_path: 'src/cart.js', new_path: 'src/cart.js', old_line: 1, new_line: 1 }, 'an unchanged line is named on both sides');
+  const [general, line] = (await read()).threads;
+  assert.deepEqual(general.comments.map(x => x.body), ['Is this ready?', 'Almost']);
+  assert.deepEqual([line.path, line.line, line.outdated, line.resolved], ['src/cart.js', 1, false, false]);
+  await change('edit', { id: line.rootId, body: 'Rename a' });
+  await change('resolve', { threadId: line.threadId });
+  assert.deepEqual((await read()).threads.map(x => [x.comments[0].body, x.resolved]), [['Is this ready?', undefined], ['Rename a', true]]);
+
+  await change('comment', { target: { ...target, line: 2 }, headSHA, body: 'Why 3?', draft: true });
+  let draft = await read();
+  assert.ok(draft.pendingReview && draft.threads.at(-1).pending);
+  assert.equal(gitlab.state.discussions.length, 3, 'a draft is not published yet');
+  await change('delete', { id: draft.threads.at(-1).rootId });
+  assert.equal((await read()).pendingReview, undefined);
+  await change('comment', { target: { ...target, line: 2 }, headSHA, body: 'Why 3?', draft: true });
+
+  assert.equal((await change('submit', { verdict: 'APPROVE', headSHA: 'f'.repeat(40), body: '', pendingId: 1 }, 409)).error, 'SHA does not match HEAD of source branch');
+  assert.equal(gitlab.state.drafts.length, 1, 'a refused approval sends nothing');
+  for (let i = 0; i < 2; i++) await change('submit', { verdict: 'APPROVE', headSHA, body: '', pendingId: 1 });
+  const done = await read();
+  assert.deepEqual(done.summaries.map(x => [x.author.login, x.state]), [['sam', 'approved']], 'approving twice is harmless');
+  assert.deepEqual([done.pendingReview, done.threads.at(-1).comments[0].body, done.threads.at(-1).pending], [undefined, 'Why 3?', false]);
+
+  gitlab.state.people.find(p => p.username === 'sam').access = 20; gitlab.state.approvals = [];
+  assert.match((await change('submit', { verdict: 'APPROVE', headSHA, body: '' }, 403)).error, /does not let you approve/);
+  assert.ok(db.prepare("SELECT refresh_token FROM identities WHERE login='sam'").get().refresh_token, 'a refusal is not a dead sign-in');
+  await change('reply', { id: 1, body: '  ' }, 400); await change('constructor', {}, 400);
+});
+
+test('GitLab is told both numbers of an unchanged line, also outside the hunks', () => {
+  const patch = '@@ -10,3 +10,4 @@\n a\n-b\n+c\n+d\n e\n@@ -30,2 +31,2 @@\n f\n-g\n+h\n';
+  assert.deepEqual([[ 'additions', 5 ], ['additions', 11], ['deletions', 11], ['additions', 13], ['deletions', 12], ['additions', 20], ['additions', 32], ['additions', 40]].map(x => gitlabLine(patch, ...x)),
+    [{ old_line: 5, new_line: 5 }, { new_line: 11 }, { old_line: 11 }, { old_line: 12, new_line: 13 }, { old_line: 12, new_line: 13 }, { old_line: 19, new_line: 20 }, { new_line: 32 }, { old_line: 39, new_line: 40 }]);
 });
 
 test('a pushed branch is offered until it has a request', async t => {

@@ -15,6 +15,7 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
     person: user, people: structuredClone(PEOPLE), sessions: new Map(), refreshes: 0,
     merged: false, branches: { dev: sha('d'), prd: sha('e'), main: sha('d'), 'release/1.0': sha('e'), 'feat/coupons': sha('5') }, pipelines: { [sha('a')]: -Infinity, [sha('d')]: -Infinity },
     head: sha('a'), tokens: 0, mergeStatus: 'mergeable',
+    discussions: request.discussions || [], drafts: [], approvals: [], notes: 100,
     files: request.files || [
       { old_path: 'src/cart.js', new_path: 'src/cart.js', diff: '@@ -1,2 +1,2 @@\n const a = 1;\n-const b = 2;\n+const b = 3;\n' },
       { old_path: 'test/cart.test.js', new_path: 'test/cart.test.js', new_file: true, diff: '@@ -0,0 +1 @@\n+test();\n' },
@@ -114,6 +115,31 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
     if (api === `${mr}/12`) return send(row());
     if (api === `${mr}/13/diffs`) return paged(state.files);
     if (api === `${mr}/13/commits`) return paged([{ id: state.branches[state.promotion.from], title: state.promotion.title, message: state.promotion.title, author_name: 'Ada', created_at: '2026-12-15T09:00:00Z' }]);
+    const said = (note, at, extra = {}) => ({ id: ++state.notes, type: at ? 'DiffNote' : null, body: note, author: { username: me.username, avatar_url: null }, created_at: new Date().toISOString(),
+      system: false, resolvable: false, ...(at ? { resolvable: true, resolved: false, position: at } : {}), ...extra });
+    if (api === `${mr}/12/discussions` && req.method === 'POST') { const x = JSON.parse(body); state.discussions.push({ id: `d${++state.notes}`, notes: [said(x.body, x.position)] }); return send({}, 201); }
+    if (api === `${mr}/12/discussions`) return paged(state.discussions);
+    const thread = api.startsWith(`${mr}/12/discussions/`) && state.discussions.find(x => x.id === api.split('/')[6]);
+    if (thread && req.method === 'POST') { thread.notes.push(said(JSON.parse(body).body)); return send({}, 201); }
+    if (thread && req.method === 'PUT') { for (const x of thread.notes) if (x.resolvable) x.resolved = JSON.parse(body).resolved; return send(thread); }
+    if (api === `${mr}/12/notes`) { state.discussions.push({ id: `d${++state.notes}`, individual_note: true, notes: [said(JSON.parse(body).body)] }); return send({}, 201); }
+    const note = api.startsWith(`${mr}/12/notes/`) && Number(api.split('/').at(-1));
+    if (note && req.method === 'DELETE') { for (const x of state.discussions) x.notes = x.notes.filter(n => n.id !== note); state.discussions = state.discussions.filter(x => x.notes.length); return send(null); }
+    if (note) { state.discussions.flatMap(x => x.notes).find(n => n.id === note).body = JSON.parse(body).body; return send({}); }
+    if (api === `${mr}/12/draft_notes` && req.method === 'POST') { const x = JSON.parse(body); state.drafts.push({ id: ++state.notes, by: me.username, ...x }); return send({}, 201); }
+    if (api === `${mr}/12/draft_notes`) return paged(state.drafts.filter(x => x.by === me.username));
+    if (api === `${mr}/12/draft_notes/bulk_publish`) { for (const x of state.drafts) state.discussions.push({ id: `d${++state.notes}`, notes: [said(x.note, x.position)] }); state.drafts = []; return send(null); }
+    const draft = api.startsWith(`${mr}/12/draft_notes/`) && Number(api.split('/').at(-1));
+    if (draft && req.method === 'DELETE') { state.drafts = state.drafts.filter(x => x.id !== draft); return send(null); }
+    if (draft) { state.drafts.find(x => x.id === draft).note = JSON.parse(body).note; return send({}); }
+    // Like GitLab: approving when it is not allowed, or twice, is a 401.
+    if (api === `${mr}/12/approvals`) return send({ approved_by: state.approvals.map(x => ({ user: { id: x.id, username: x.username, avatar_url: null }, approved_at: x.at })),
+      user_has_approved: state.approvals.some(x => x.id === me.id), user_can_approve: me.access >= 30 && !state.approvals.some(x => x.id === me.id) });
+    if (api === `${mr}/12/approve`) {
+      if (me.access < 30 || state.approvals.some(x => x.id === me.id)) return send({ message: '401 Unauthorized' }, 401);
+      if (JSON.parse(body).sha !== state.head) return send({ message: 'SHA does not match HEAD of source branch' }, 409);
+      state.approvals.push({ id: me.id, username: me.username, at: new Date().toISOString() }); return send({}, 201);
+    }
     if (api === `${mr}/12/diffs`) return paged(state.files);
     if (api === `${mr}/12/commits`) return paged(request.commits || [{ id: state.head, title: 'Fix totals', message: 'Fix totals\n', author_name: 'Ada', created_at: '2026-12-15T09:00:00Z' }]);
     if (api === `${mr}/12/merge` && req.method === 'PUT') {

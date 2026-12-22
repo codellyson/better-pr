@@ -20,6 +20,7 @@ import DiffGroupSidebar from './DiffGroupSidebar.vue'
 import DiffsHeader from './DiffsHeader.vue'
 import { fileCollapseKey, groupCollapseKey } from './file-collapse'
 import FileTreeDrawer from './FileTreeDrawer.vue'
+import ReviewConversation from './ReviewConversation.vue'
 import ReviewSummaries from './ReviewSummaries.vue'
 import SharedAnalysisBanner from './SharedAnalysisBanner.vue'
 
@@ -368,6 +369,7 @@ function refreshFromBanner() {
             <SharedAnalysisBanner v-if="store?.shared" :store="store" />
 
             <ReviewSummaries v-if="store?.reviews" :summaries="store.reviews.summaries" />
+            <ReviewConversation v-if="store?.reviews && diff" :reviews="store.reviews" :files="diff.files" />
 
             <Suspense v-if="grouped?.overallSummary">
               <Markdown :value="grouped?.overallSummary" class="border-b border-default px-4 pb-2 text-sm opacity-65" />

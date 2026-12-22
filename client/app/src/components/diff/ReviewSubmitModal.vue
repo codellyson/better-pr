@@ -22,7 +22,7 @@ const busy = ref(false)
 const error = ref<string>()
 
 const { t } = useI18n()
-const isOwnPr = computed(() => !!props.authorLogin && !!props.reviews.viewerLogin
+const isOwnPr = computed(() => !props.reviews.gitlabRules && !!props.authorLogin && !!props.reviews.viewerLogin
   && props.authorLogin.toLowerCase() === props.reviews.viewerLogin.toLowerCase())
 watch(isOwnPr, (own) => {
   if (own)
@@ -32,7 +32,7 @@ const verdictOptions = computed(() => [
   { value: 'COMMENT', label: t('review.comment'), icon: 'i-octicon-comment-16' },
   { value: 'APPROVE', label: t('review.approve'), icon: 'i-octicon-check-circle-16', disabled: isOwnPr.value },
   { value: 'REQUEST_CHANGES', label: t('review.requestChanges'), icon: 'i-octicon-code-review-16', disabled: isOwnPr.value },
-])
+].filter(option => !props.reviews.gitlabRules || option.value !== 'REQUEST_CHANGES'))
 
 async function run(action: () => Promise<void>) {
   busy.value = true

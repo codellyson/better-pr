@@ -84,6 +84,7 @@ export function createReviewsStore(api: ReviewsApi, opts: ReviewsStoreOptions): 
     viewerLogin: opts.access.viewerLogin,
     canWrite: opts.access.canWrite,
     writeBlockedReason: opts.access.writeBlockedReason,
+    gitlabRules: api.gitlabRules,
     showThreads: showReviewComments,
     setShowThreads: (value: boolean) => { showReviewComments.value = value },
     load,
@@ -92,7 +93,7 @@ export function createReviewsStore(api: ReviewsApi, opts: ReviewsStoreOptions): 
     editComment: (commentId: number, body: string) => mutate(() => api.editComment(commentId, body)),
     deleteComment: (commentId: number) => mutate(() => api.deleteComment(commentId)),
     resolveThread: (threadId: string) => mutate(() => api.resolveThread(threadId)),
-    submitReview: (verdict: ReviewVerdict, body: string) => mutate(() => api.submitReview(verdict, body, data.value.pendingReview)),
+    submitReview: (verdict: ReviewVerdict, body: string) => mutate(() => api.submitReview(verdict, body, data.value.pendingReview, opts.getHeadSha())),
     discardPendingReview,
   }) as DiffsStoreReviews
 }

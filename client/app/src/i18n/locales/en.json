@@ -302,6 +302,8 @@
     "hideComments": "Hide review comments",
     "showComments": "Show review comments",
     "reviews": "Reviews",
+    "comments": "Comments",
+    "earlierVersion": "on an earlier version",
     "approved": "approved",
     "changesRequested": "requested changes",
     "commented": "commented",
