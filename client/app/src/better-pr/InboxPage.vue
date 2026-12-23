@@ -138,7 +138,7 @@ const isShipping = (item: RequestItem) => runs.value.some(run => isActive(run) &
           <USelectMenu v-if="watches.length && items && !query" v-model="picked" :items="phoneChoices" value-key="key" :search-input="false" aria-label="Filter requests" class="min-w-0 flex-1 md:hidden" />
           <IconButton v-if="pickedChoice?.watch && items && !query" :icon="pickedChoice.watch.pinned ? 'i-ph-push-pin-slash-duotone' : 'i-ph-push-pin-duotone'" :label="`${pickedChoice.watch.pinned ? 'Unpin' : 'Pin'} ${pickedName}`" class="md:hidden" @click="togglePin(pickedChoice.watch)" />
           <IconButton icon="i-ph-arrows-clockwise-duotone" label="Refresh" :class="loading && 'animate-spin'" @click="load()" />
-          <UButton v-if="watches.length" to="/new" icon="i-ph-plus">
+          <UButton v-if="watches.length" :to="{ path: '/new', query: { repo: picked || undefined } }" icon="i-ph-plus">
             New request
           </UButton>
         </div>
