@@ -28,8 +28,14 @@ if (!clientId || !clientSecret) {
   process.exit(1);
 }
 
+const accountId = process.env.CLOUDFLARE_ACCOUNT_ID || values.CLOUDFLARE_ACCOUNT_ID;
+if (!accountId) {
+  console.error('Set CLOUDFLARE_ACCOUNT_ID in web/.env before running this command.');
+  process.exit(1);
+}
+
 const cf = fileURLToPath(new URL('../node_modules/.bin/cf', import.meta.url));
-const childEnv = { ...process.env, CLOUDFLARE_ACCOUNT_ID: '00000000000000000000000000000000' };
+const childEnv = { ...process.env, CLOUDFLARE_ACCOUNT_ID: accountId };
 for (const name of ['TOKEN_ENCRYPTION_KEY', 'GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET', 'GITLAB_CLIENT_ID', 'GITLAB_CLIENT_SECRET', 'GITHUB_WEBHOOK_SECRET', 'GITLAB_WEBHOOK_SECRET']) {
   delete childEnv[name];
 }
