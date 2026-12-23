@@ -40,6 +40,16 @@ export function desktopSetOpensAtLogin(on: boolean): Promise<void> {
   return invoke('set_opens_at_login', { on })
 }
 
+/** The version waiting to be installed, if there is one. */
+export function desktopNewerVersion(): Promise<string | null> {
+  return invoke('newer_version')
+}
+
+/** Restarts the app when it is done, so it only ever returns with an error. */
+export function desktopUpdate(): Promise<void> {
+  return invoke('update')
+}
+
 export function desktopSignOut(): Promise<void> {
   return invoke('sign_out')
 }

@@ -10,6 +10,7 @@ import AccountNotice from './better-pr/AccountNotice.vue'
 import { isDesktop } from './better-pr/desktop'
 import LandingPage from './better-pr/LandingPage.vue'
 import SignInPage from './better-pr/SignInPage.vue'
+import UpdateNotice from './better-pr/UpdateNotice.vue'
 
 loadSession()
 
@@ -29,6 +30,7 @@ onScopeDispose(() => stop?.())
 
 <template>
   <UApp>
+    <UpdateNotice v-if="isDesktop" />
     <UEmpty v-if="sessionError && !session" variant="naked" icon="i-ph-plugs-duotone" title="Can't reach better-pr" class="pt-[20vh]" :description="sessionError">
       <template #actions>
         <UButton @click="loadSession()">

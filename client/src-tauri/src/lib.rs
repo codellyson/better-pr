@@ -10,6 +10,7 @@ use tauri::{AppHandle, Emitter, Manager, State, Url, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_opener::OpenerExt;
+use tauri_plugin_updater::UpdaterExt;
 
 /// Set BETTER_PR_SERVER when building to point the app at another better-pr server.
 const SERVER: &str = match option_env!("BETTER_PR_SERVER") {
@@ -106,6 +107,25 @@ fn set_opens_at_login(app: AppHandle, on: bool) -> Result<(), String> {
     if on { login.enable() } else { login.disable() }.map_err(text)
 }
 
+#[tauri::command]
+async fn newer_version(app: AppHandle) -> Result<Option<String>, String> {
+    let update = app.updater().map_err(text)?.check().await.map_err(text)?;
+    Ok(update.map(|update| update.version))
+}
+
+/// Installs whatever is newest now, which may be newer than what the page offered.
+#[tauri::command]
+async fn update(app: AppHandle) -> Result<(), String> {
+    if let Some(update) = app.updater().map_err(text)?.check().await.map_err(text)? {
+        update.download_and_install(|_, _| {}, || {}).await.map_err(text)?;
+    }
+    // Started at login, the app would otherwise come back with its window hidden.
+    let mut env = app.env();
+    env.args_os.truncate(1);
+    app.cleanup_before_exit();
+    tauri::process::restart(&env)
+}
+
 fn show(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -177,6 +197,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![IN_BACKGROUND])))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Shell {
             http: reqwest::Client::builder().timeout(Duration::from_secs(60)).build().expect("http client"),
             token: Mutex::new(keychain().and_then(|entry| entry.get_password().map_err(text)).ok()),
@@ -198,7 +219,7 @@ pub fn run() {
                 let _ = window.hide();
             }
         })
-        .invoke_handler(tauri::generate_handler![api, sign_in, cancel_sign_in, sign_out, notify::may_notify, notify::notify, opens_at_login, set_opens_at_login])
+        .invoke_handler(tauri::generate_handler![api, sign_in, cancel_sign_in, sign_out, notify::may_notify, notify::notify, opens_at_login, set_opens_at_login, newer_version, update])
         .build(tauri::generate_context!())
         .expect("error while running better-pr")
         .run(|app, event| {
