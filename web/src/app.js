@@ -79,13 +79,13 @@ async function followTeams(user) {
   await Promise.all(due.map(async ({ provider }) => {
     try {
       for (const path of await activeTeamRepositories(ctx, user.id, provider))
-        db.prepare('INSERT OR IGNORE INTO follows SELECT ?,?,? WHERE NOT EXISTS (SELECT 1 FROM unfollows WHERE member_id=? AND provider=? AND path=?)')
+        db.prepare('INSERT OR IGNORE INTO follows(member_id,provider,path) SELECT ?,?,? WHERE NOT EXISTS (SELECT 1 FROM unfollows WHERE member_id=? AND provider=? AND path=?)')
           .run(user.id, provider, path, user.id, provider, path);
       db.prepare('UPDATE identities SET teams_synced_at=? WHERE member_id=? AND provider=?').run(Date.now(), user.id, provider);
     } catch (error) { console.error(error); }
   }));
 }
-function followsOf(user) { return db.prepare('SELECT provider,path FROM follows WHERE member_id=? ORDER BY path').all(user.id); }
+function followsOf(user) { return db.prepare('SELECT provider,path,pinned FROM follows WHERE member_id=? ORDER BY pinned DESC, path').all(user.id); }
 // Providers this person has to connect again, or for the first time, before their repositories work.
 function lostAccounts(user) {
   const accounts = db.prepare('SELECT provider,expires_at,refresh_token FROM identities WHERE member_id=?').all(user.id);
@@ -274,7 +274,7 @@ async function route(req, res) {
     const provider = input.provider, repo = String(input.repo || '').trim();
     requireRepo(provider, repo);
     await api(db, cipher, config, user.id, provider, provider === 'github' ? `/repos/${repo}` : `/projects/${encodeURIComponent(repo)}`);
-    db.prepare('INSERT OR IGNORE INTO follows VALUES(?,?,?)').run(user.id, provider, repo);
+    db.prepare('INSERT OR IGNORE INTO follows(member_id,provider,path) VALUES(?,?,?)').run(user.id, provider, repo);
     db.prepare('DELETE FROM unfollows WHERE member_id=? AND provider=? AND path=?').run(user.id, provider, repo);
     return send(res, 201, { provider, repo });
   }
@@ -283,6 +283,13 @@ async function route(req, res) {
     const input = JSON.parse((await bodyOf(req)).toString('utf8'));
     db.prepare('DELETE FROM follows WHERE member_id=? AND provider=? AND path=?').run(user.id, input.provider, input.repo);
     db.prepare('INSERT OR IGNORE INTO unfollows VALUES(?,?,?)').run(user.id, input.provider, input.repo);
+    return send(res, 200, { ok: true });
+  }
+  if (path === '/api/watches/pin' && req.method === 'POST') {
+    mutation(req, user);
+    const input = JSON.parse((await bodyOf(req)).toString('utf8'));
+    const { changes } = db.prepare('UPDATE follows SET pinned=? WHERE member_id=? AND provider=? AND path=?').run(input.pinned ? 1 : 0, user.id, String(input.provider), String(input.repo));
+    if (!changes) throw problem('You no longer follow that repository', 404);
     return send(res, 200, { ok: true });
   }
   if (path === '/api/requests' && req.method === 'GET') {

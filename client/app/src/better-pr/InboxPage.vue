@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { InboxView } from './inbox'
 import type { PushedBranch, RequestItem } from './api'
+import type { Watch } from './session'
 import { useEventListener, useLocalStorage } from '@vueuse/core'
 import { computed, ref, useTemplateRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -11,13 +12,13 @@ import LoadingState from '../components/LoadingState.vue'
 import { useDocumentTitle } from '../composables/useDocumentTitle'
 import { formatTimeAgo } from '../i18n/time-ago'
 import { routeForRequest } from '../source-routes'
-import { api, requestMark } from './api'
+import { api, messageOf, requestMark } from './api'
 import AppNav from './AppNav.vue'
 import { inView, linkedRequest, personKey, repoKey, shortNames } from './inbox'
 import { busyKeyboard } from './keys'
 import { loadRequests, requestProblems as problems, requests as items, requestsLoading as loading } from './requests'
 import { isActive, runs } from './runs'
-import { isMine, session } from './session'
+import { isMine, session, setPinned } from './session'
 import SidebarChoice from './SidebarChoice.vue'
 
 useDocumentTitle('Inbox')
@@ -46,11 +47,11 @@ const cameFrom = watches.value.find(watch => watch.path === route.query.repo)
 if (cameFrom)
   picked.value = repoKey(cameFrom)
 
-interface Choice { key: string, name: string, count: number, title?: string, icon?: string, person?: RequestItem }
+interface Choice { key: string, name: string, count: number, title?: string, icon?: string, person?: RequestItem, watch?: Watch }
 const countOf = (is: (item: RequestItem) => boolean) => (items.value ?? []).filter(item => is(item) && inView(item, view.value)).length
 const repositories = computed<Choice[]>(() => {
   const names = shortNames(watches.value.map(watch => watch.path))
-  return watches.value.map(watch => ({ key: repoKey(watch), title: watch.path, name: names.get(watch.path)!, icon: watch.provider === 'gitlab' ? 'i-ph-gitlab-logo-duotone' : 'i-ph-github-logo-duotone', count: countOf(item => repoKey(item) === repoKey(watch)) }))
+  return watches.value.map(watch => ({ watch, key: repoKey(watch), title: watch.path, name: names.get(watch.path)!, icon: watch.provider === 'gitlab' ? 'i-ph-gitlab-logo-duotone' : 'i-ph-github-logo-duotone', count: countOf(item => repoKey(item) === repoKey(watch)) }))
     .sort((a, b) => a.name.localeCompare(b.name))
 })
 const people = computed<Choice[]>(() => {
@@ -58,16 +59,22 @@ const people = computed<Choice[]>(() => {
   return [...found].map(([key, person]) => ({ key, person, name: person.author!, count: countOf(item => personKey(item) === key) })).sort((a, b) => a.name.localeCompare(b.name))
 })
 const quietShown = ref(false)
-/** Those with nothing to show fold away, except the picked one. */
+/** Those with nothing to show fold away, except the picked one and pinned ones. */
 const groups = computed(() => {
   const busy = (choice: Choice) => choice.count > 0 || choice.key === picked.value
+  const unpinned = repositories.value.filter(choice => !choice.watch!.pinned)
   return [
-    { label: 'Repositories', choices: repositories.value.filter(choice => busy(choice) || quietShown.value), quiet: repositories.value.filter(choice => !busy(choice)).length },
+    { label: 'Pinned', choices: repositories.value.filter(choice => choice.watch!.pinned), quiet: 0 },
+    { label: 'Repositories', choices: unpinned.filter(choice => busy(choice) || quietShown.value), quiet: unpinned.filter(choice => !busy(choice)).length },
     { label: 'People', choices: people.value.filter(busy), quiet: 0 },
   ].filter(group => group.choices.length || group.quiet)
 })
 const everything = computed<Choice>(() => ({ key: '', name: 'Everything', icon: 'i-ph-tray-duotone', count: countOf(() => true) }))
-const pickedName = computed(() => [...repositories.value, ...people.value].find(choice => choice.key === picked.value)?.name)
+const pickedChoice = computed(() => [...repositories.value, ...people.value].find(choice => choice.key === picked.value))
+// A person with nothing open right now is no choice, but still filters the list.
+const pickedName = computed(() => pickedChoice.value?.name ?? picked.value.split(':')[1])
+const toast = useToast()
+const togglePin = (watch: Watch) => setPinned(watch, watch.pinned ? 0 : 1).catch(error => toast.add({ title: messageOf(error), color: 'error' }))
 const phoneChoices = computed(() => [[everything.value], ...groups.value.map(group => [{ type: 'label' as const, name: group.label, key: group.label }, ...group.choices])]
   .map(group => group.map(choice => ({ ...choice, label: 'count' in choice ? `${choice.name} ${choice.count}` : choice.name }))))
 // A repository no longer followed falls back to all of them. A person may only be out of open requests for now.
@@ -115,7 +122,7 @@ const isShipping = (item: RequestItem) => runs.value.some(run => isActive(run) &
           <h2 class="mb-1 px-2.5 text-xs font-medium text-muted">
             {{ group.label }}
           </h2>
-          <SidebarChoice v-for="choice in group.choices" :key="choice.key" :choice="choice" :picked="picked === choice.key" @pick="picked = choice.key" />
+          <SidebarChoice v-for="choice in group.choices" :key="choice.key" :choice="choice" :picked="picked === choice.key" @pick="picked = choice.key" @pin="togglePin(choice.watch!)" />
           <UButton v-if="group.quiet" color="neutral" variant="link" :aria-expanded="quietShown" @click="quietShown = !quietShown">
             {{ quietShown ? 'Hide empty' : `${group.quiet} with nothing open` }}
           </UButton>
@@ -129,6 +136,7 @@ const isShipping = (item: RequestItem) => runs.value.some(run => isActive(run) &
             {{ query ? 'Search' : pickedName ?? 'Everything' }}
           </h1>
           <USelectMenu v-if="watches.length && items && !query" v-model="picked" :items="phoneChoices" value-key="key" :search-input="false" aria-label="Filter requests" class="min-w-0 flex-1 md:hidden" />
+          <IconButton v-if="pickedChoice?.watch && items && !query" :icon="pickedChoice.watch.pinned ? 'i-ph-push-pin-slash-duotone' : 'i-ph-push-pin-duotone'" :label="`${pickedChoice.watch.pinned ? 'Unpin' : 'Pin'} ${pickedName}`" class="md:hidden" @click="togglePin(pickedChoice.watch)" />
           <IconButton icon="i-ph-arrows-clockwise-duotone" label="Refresh" :class="loading && 'animate-spin'" @click="load()" />
           <UButton v-if="watches.length" to="/new" icon="i-ph-plus">
             New request

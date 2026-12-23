@@ -22,7 +22,7 @@ const SCHEMA = `
     );
     CREATE TABLE IF NOT EXISTS follows (
       member_id TEXT NOT NULL REFERENCES members(id), provider TEXT NOT NULL CHECK(provider IN ('github','gitlab')),
-      path TEXT NOT NULL, PRIMARY KEY(member_id, provider, path)
+      path TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(member_id, provider, path)
     );
     -- Repositories someone removed, so adding team repositories again leaves them out.
     CREATE TABLE IF NOT EXISTS unfollows (
@@ -74,7 +74,7 @@ export function migrate(db) {
   db.exec(SCHEMA);
   db.exec('DROP TABLE IF EXISTS invites');
   if (columns('watches').length) {
-    db.exec('INSERT OR IGNORE INTO follows SELECT m.id, w.provider, w.path FROM watches w CROSS JOIN members m');
+    db.exec('INSERT OR IGNORE INTO follows(member_id,provider,path) SELECT m.id, w.provider, w.path FROM watches w CROSS JOIN members m');
     db.exec('DROP TABLE watches');
   }
   // Runs from when the second branch could only be prd.
@@ -83,6 +83,7 @@ export function migrate(db) {
     db.exec("UPDATE runs SET promote_to='prd' WHERE destination='prod'");
   }
   if (!columns('runs').includes('checks')) db.exec('ALTER TABLE runs ADD COLUMN checks TEXT');
+  if (!columns('follows').includes('pinned')) db.exec('ALTER TABLE follows ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0');
   if (!columns('identities').includes('teams_synced_at')) db.exec('ALTER TABLE identities ADD COLUMN teams_synced_at INTEGER');
   if (columns('members').includes('role')) db.exec('ALTER TABLE members DROP COLUMN role');
 }

@@ -19,13 +19,13 @@ test('someone who signed in with each account separately becomes one person', ()
   const gitlab = saveAccount(ctx, 'gitlab', account('1', 'ada'));
   const github = saveAccount(ctx, 'github', account('1', 'ada-gh'));
   assert.notEqual(gitlab, github);
-  db.prepare('INSERT INTO follows VALUES(?,?,?)').run(github, 'github', 'team/app');
+  db.prepare('INSERT INTO follows(member_id,provider,path,pinned) VALUES(?,?,?,1)').run(github, 'github', 'team/app');
   createRun(db, { ...run, memberId: github }); createSession(db, github);
 
   assert.equal(saveAccount(ctx, 'github', account('1', 'ada-gh'), gitlab), gitlab);
   assert.deepEqual(all('members', 'id, name'), [`${gitlab} ada`]);
   assert.deepEqual(all('identities', 'provider, member_id'), [`github ${gitlab}`, `gitlab ${gitlab}`]);
-  assert.deepEqual(all('follows', 'member_id, path'), [`${gitlab} team/app`]);
+  assert.deepEqual(all('follows', 'member_id, path, pinned'), [`${gitlab} team/app 1`]);
   assert.equal(db.prepare('SELECT started_by FROM runs').get().started_by, gitlab);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sessions').get().n, 0);
 });
@@ -45,6 +45,13 @@ test('switching accounts waits for active runs', () => {
   createRun(db, { ...run, memberId: ada });
   assert.throws(() => saveAccount(ctx, 'github', account('2', 'other'), ada), { status: 409 });
   assert.equal(db.prepare('SELECT login FROM identities').get().login, 'ada');
+});
+
+test('repositories followed before pins existed are kept, unpinned', () => {
+  const { db } = setup();
+  db.exec("INSERT INTO members VALUES('a','Ada',1); INSERT INTO follows(member_id,provider,path) VALUES('a','gitlab','team/app'); ALTER TABLE follows DROP COLUMN pinned");
+  migrate(db);
+  assert.deepEqual({ ...db.prepare('SELECT path,pinned FROM follows').get() }, { path: 'team/app', pinned: 0 });
 });
 
 test('a database with invitations and roles keeps its people, accounts and repositories', () => {

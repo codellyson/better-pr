@@ -32,7 +32,7 @@ export function saveAccount({ db, cipher }, provider, { tokens, person }, member
 function moveAccount(db, provider, from, to) {
   db.prepare('UPDATE identities SET member_id=? WHERE provider=? AND member_id=?').run(to, provider, from);
   db.prepare('UPDATE runs SET started_by=? WHERE provider=? AND started_by=?').run(to, provider, from);
-  db.prepare('INSERT OR IGNORE INTO follows SELECT ?, provider, path FROM follows WHERE provider=? AND member_id=?').run(to, provider, from);
+  db.prepare('INSERT OR IGNORE INTO follows(member_id,provider,path,pinned) SELECT ?, provider, path, pinned FROM follows WHERE provider=? AND member_id=?').run(to, provider, from);
   db.prepare('DELETE FROM follows WHERE provider=? AND member_id=?').run(provider, from);
   db.prepare('INSERT OR IGNORE INTO unfollows SELECT ?, provider, path FROM unfollows WHERE provider=? AND member_id=?').run(to, provider, from);
   db.prepare('DELETE FROM unfollows WHERE provider=? AND member_id=?').run(provider, from);

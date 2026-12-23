@@ -278,6 +278,21 @@ test('active team repositories are followed once a day, except ones the person r
   assert.equal(db.prepare('SELECT count(*) n FROM unfollows').get().n, 0, 'adding it back forgets the removal');
 });
 
+test('a pinned repository comes first, for that person only', async t => {
+  const { desktop } = await setup(t);
+  const [ada, sam] = [await desktop('ada'), await desktop('sam')];
+  const site = { provider: 'gitlab', repo: 'team/site' };
+  for (const call of [ada, sam]) await call('/api/watches', 'POST', site);
+  const watched = async call => (await (await call('/api/bootstrap')).json()).watches.map(w => `${w.path} ${w.pinned}`);
+  assert.equal((await ada('/api/watches/pin', 'POST', { ...site, pinned: true })).status, 200);
+  await ada('/api/watches', 'POST', site);
+  assert.deepEqual(await watched(ada), ['team/site 1', 'team/app 0'], 'following it again keeps the pin');
+  assert.deepEqual(await watched(sam), ['team/app 0', 'team/site 0']);
+  await ada('/api/watches/pin', 'POST', { ...site, pinned: false });
+  assert.deepEqual(await watched(ada), ['team/app 0', 'team/site 0']);
+  assert.equal((await ada('/api/watches/pin', 'POST', { provider: 'gitlab', repo: 'team/other', pinned: true })).status, 404);
+});
+
 test('the inbox reads GitLab once per group, and says when GitLab is busy', async t => {
   const { gitlab, desktop } = await setup(t);
   const call = await desktop();

@@ -4,13 +4,15 @@ import { api, messageOf, reportLost, setCsrf, whenSignedOut } from './api'
 import { desktopSignOut, isDesktop } from './desktop'
 import { stopPush } from './notices'
 
+export interface Watch { provider: Provider, path: string, pinned: number }
+
 export interface Session {
   signedIn: boolean
   providers: Provider[]
   csrf?: string | null
   member?: { id: string, name: string }
   identities?: { provider: Provider, login: string }[]
-  watches?: { provider: Provider, path: string }[]
+  watches?: Watch[]
   reconnect?: Provider[]
 }
 
@@ -30,6 +32,21 @@ export async function loadSession(): Promise<void> {
   }
   catch (error) {
     sessionError.value = messageOf(error)
+  }
+}
+
+/** Moves it at once, and back if the server did not take it. */
+export async function setPinned(watch: Watch, pinned: number): Promise<void> {
+  const show = (value: number) => {
+    session.value = { ...session.value!, watches: session.value!.watches?.map(other => other.provider === watch.provider && other.path === watch.path ? { ...other, pinned: value } : other) }
+  }
+  show(pinned)
+  try {
+    await api('/api/watches/pin', 'POST', { provider: watch.provider, repo: watch.path, pinned })
+  }
+  catch (error) {
+    show(watch.pinned)
+    throw error
   }
 }
 
