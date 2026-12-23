@@ -1,0 +1,65 @@
+# Builds the Mac app and publishes its .dmg as a GitHub release.
+# Triggered by pushing a version tag that matches client/src-tauri/tauri.conf.json:
+#   git tag v0.1.0 && git push origin v0.1.0
+#
+# The app is ad-hoc signed, not notarized, so macOS warns on first open.
+
+name: release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write # tauri-action creates the release and uploads the dmg
+
+jobs:
+  macos:
+    # Intel: arm64 Mac runners have gone unclaimed. It still builds for Apple silicon.
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: client/pnpm-lock.yaml
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "client/src-tauri -> target"
+
+      - run: pnpm install --frozen-lockfile
+        working-directory: client
+
+      - run: pnpm test && pnpm build
+        working-directory: client
+
+      - run: cargo test --manifest-path client/src-tauri/Cargo.toml
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: client
+          tagName: ${{ github.ref_name }}
+          releaseName: "better-pr ${{ github.ref_name }}"
+          releaseBody: |
+            Download `better-pr_*_aarch64.dmg` (Apple silicon) and drag better-pr into Applications.
+
+            macOS blocks the first open, because the app has no Apple Developer ID. Run this once:
+
+            ```bash
+            xattr -dr com.apple.quarantine /Applications/better-pr.app
+            ```
+          args: --target aarch64-apple-darwin
