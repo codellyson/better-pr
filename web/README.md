@@ -40,17 +40,16 @@ The deployed Worker requires `TOKEN_ENCRYPTION_KEY` (32 random bytes in base64).
 | GitHub | `https://better-pr.kreativekorna.com/auth/github/callback` | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | `read:user`, `repo` |
 | GitLab | `https://better-pr.kreativekorna.com/auth/gitlab/callback` | `GITLAB_CLIENT_ID`, `GITLAB_CLIENT_SECRET` | `read_user`, `api` |
 
-Add the provider's client ID and secret to the matching entries in the ignored `web/.env` file, then run `npm run secrets:gitlab` or `npm run secrets:github` from `web/`. The command uploads only that provider's two values to the `better-pr` Worker through the project's authenticated Cloudflare CLI. It uses a temporary, mode-0600 request file that is deleted after the command and does not print the secret values. Sign in with `cf auth login` if needed. Reload better-pr afterward. Keep these values out of source control. OAuth access and refresh tokens are encrypted in Durable Object storage and never sent to the browser.
+Set `CLOUDFLARE_ACCOUNT_ID` in the ignored `web/.env` file to the account to deploy to. Add the provider's client ID and secret to the matching entries in the same file, then run `npm run secrets:gitlab` or `npm run secrets:github` from `web/`. The command uploads only that provider's two values to the `better-pr` Worker through the project's authenticated Cloudflare CLI. It uses a temporary, mode-0600 request file that is deleted after the command and does not print the secret values. Sign in with `cf auth login` if needed. Reload better-pr afterward. Keep these values out of source control. OAuth access and refresh tokens are encrypted in Durable Object storage and never sent to the browser.
 
 Optional signed webhook endpoints are `https://better-pr.kreativekorna.com/webhooks/github` and `https://better-pr.kreativekorna.com/webhooks/gitlab`, with matching `GITHUB_WEBHOOK_SECRET` or `GITLAB_WEBHOOK_SECRET`. Webhooks speed up polling; alarms still reconcile after missed deliveries. GitLab signed webhooks require a GitLab version that supports signing tokens. The server rejects unsigned webhooks.
 
 Merges use the OAuth identity of the person who starts a run. If that authorization expires or loses access, the run stops and better-pr shows a Reconnect button. An outage on the provider's side does not ask for a reconnect. The provider's branch rules and merge permissions remain the final authority. A stop prevents future steps and cannot reverse a provider merge that has already been accepted.
 
-## First-release limits
+## Limits
 
 - GitHub.com, and GitLab.com or the one GitLab in `GITLAB_URL`; a request merges into its own target branch, and can carry on into any second branch you pick.
-- Existing requests can be reviewed and shipped. Creating requests and a precreation diff preview are follow-up work.
+- Creating a request does not preview its diff first.
 - A change the provider leaves out for size is marked as too large; open it on the provider.
-- Comments, approvals and summaries are not in the review screen yet.
-- The interface polls while open; the server worker continues while browsers are closed. Browser notifications and external alerts are not part of this first release.
+- The interface polls while open; the server continues while browsers are closed, and sends notifications to browsers that asked for them.
 - Carrying on into a second branch is blocked when either branch moves after confirmation. The user must review a new preview and start a new run.
