@@ -1,6 +1,6 @@
 # better-pr web
 
-better-pr web is for opening and reviewing GitHub pull requests and GitLab merge requests, merging them into the branch they target, optionally carrying on into a second branch, and tracking durable runs. It is the first implementation of [the migration plan](../WEB_APP_PLAN.md). The original Weaver macOS app remains available.
+better-pr web is for opening and reviewing GitHub pull requests and GitLab merge requests, merging them into the branch they target, optionally carrying on into a second branch, and tracking durable runs. It is the first implementation of [the migration plan](../WEB_APP_PLAN.md).
 
 ## Run locally
 
