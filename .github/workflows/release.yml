@@ -15,6 +15,7 @@ on:
 permissions:
   contents: write # tauri-action creates the release and uploads the dmg
 
+# No caches: one tag cannot read what another saved. No cargo test: it compiles the whole app again, so run it before tagging.
 jobs:
   macos:
     # Intel: arm64 Mac runners have gone unclaimed. It still builds for Apple silicon.
@@ -29,24 +30,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
-          cache-dependency-path: client/pnpm-lock.yaml
 
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: "client/src-tauri -> target"
 
       - run: pnpm install --frozen-lockfile
         working-directory: client
 
       - run: pnpm test && pnpm build
         working-directory: client
-
-      - run: cargo test --manifest-path client/src-tauri/Cargo.toml
 
       - uses: tauri-apps/tauri-action@v0
         env:

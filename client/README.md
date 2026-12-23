@@ -15,7 +15,7 @@ pnpm tauri build
 
 The app talks to `https://better-pr.kreativekorna.com`. Set `BETTER_PR_SERVER` while building to use another server, such as `BETTER_PR_SERVER=http://localhost:3340` with `npm run demo` in `../web`.
 
-Installed apps look for a new version when they open and every six hours, and offer to update and restart. To release one, set the same new version in `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, then push a matching tag such as `v0.2.0`. GitHub builds it, signs the update with the `TAURI_SIGNING_PRIVATE_KEY` secret and publishes the release. A local `pnpm tauri build` needs that key in the environment too, or `--config '{"bundle":{"createUpdaterArtifacts":false}}'` to build without it.
+Installed apps look for a new version when they open and every six hours, and offer to update and restart. To release one, set the same new version in `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, run `cargo test` in `src-tauri/`, then push a matching tag such as `v0.2.0`. GitHub builds it, signs the update with the `TAURI_SIGNING_PRIVATE_KEY` secret and publishes the release. A local `pnpm tauri build` needs that key in the environment too, or `--config '{"bundle":{"createUpdaterArtifacts":false}}'` to build without it.
 
 Signing in opens the browser and comes back through a `better-pr://` link, which macOS only delivers to a built `.app`, not to `pnpm tauri dev`. Cancelling in the browser comes back the same way. Connecting or reconnecting an account from the app joins it to the person already signed in.
 
