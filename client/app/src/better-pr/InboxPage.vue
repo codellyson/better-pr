@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { InboxView } from './inbox'
-import type { PushedBranch, RequestItem } from './api'
+import type { PushedBranch, RequestItem, RequestStatus } from './api'
 import type { Watch } from './session'
 import { useEventListener, useLocalStorage } from '@vueuse/core'
 import { computed, ref, useTemplateRef } from 'vue'
@@ -12,14 +12,15 @@ import LoadingState from '../components/LoadingState.vue'
 import { useDocumentTitle } from '../composables/useDocumentTitle'
 import { formatTimeAgo } from '../i18n/time-ago'
 import { routeForRequest } from '../source-routes'
-import { api, messageOf, requestMark } from './api'
+import { api, messageOf, requestMark, requestQuery } from './api'
 import AppNav from './AppNav.vue'
 import { inView, linkedRequest, personKey, repoKey, shortNames } from './inbox'
 import { busyKeyboard } from './keys'
 import { loadRequests, requestProblems as problems, requests as items, requestsLoading as loading } from './requests'
-import { isActive, runs } from './runs'
+import { isActive, runs, startRun } from './runs'
 import { isMine, session, setPinned } from './session'
 import SidebarChoice from './SidebarChoice.vue'
+import { verdictOf } from './verdict'
 
 useDocumentTitle('Inbox')
 
@@ -109,7 +110,31 @@ function openFirst() {
     void router.push(routeForRequest(first.provider, first.repo, first.number))
 }
 
-const isShipping = (item: RequestItem) => runs.value.some(run => isActive(run) && run.provider === item.provider && run.repo === item.repo && run.number === item.number)
+const keyOf = (item: RequestItem) => `${item.provider}:${item.repo}:${item.number}`
+/** The list is read once a minute, so a merged request stays in it for a while. */
+function shippingState(item: RequestItem) {
+  const its = runs.value.filter(run => run.provider === item.provider && run.repo === item.repo && run.number === item.number)
+  return its.some(isActive) ? 'Shipping' : its.some(run => run.merged_sha) ? 'Merged' : undefined
+}
+
+const starting = ref(new Set<string>())
+async function ship(item: RequestItem) {
+  starting.value.add(keyOf(item))
+  try {
+    const verdict = verdictOf(await api<RequestStatus>(`/api/status?${requestQuery(item)}`))
+    if (!verdict.canShip)
+      throw new Error(verdict.text)
+    const { provider, repo, number, headSHA } = item
+    await startRun({ provider, repo, number, headSHA, destination: 'dev' })
+  }
+  catch (error) {
+    toast.add({ title: `${requestMark(item.provider, item.number)} did not ship`, description: messageOf(error), color: 'error' })
+    void loadRequests()
+  }
+  finally {
+    starting.value.delete(keyOf(item))
+  }
+}
 </script>
 
 <template>
@@ -182,8 +207,8 @@ const isShipping = (item: RequestItem) => runs.value.some(run => isActive(run) &
           {{ section.label }} <span class="font-normal text-muted tabular-nums">{{ section.items.length }}</span>
         </h2>
         <ul class="overflow-hidden border border-default rounded-lg">
-          <li v-for="item in section.items" :key="`${item.provider}:${item.repo}:${item.number}`" class="border-b border-default last:border-b-0">
-            <RouterLink :to="routeForRequest(item.provider, item.repo, item.number)" class="flex items-start gap-3 px-4 py-3 hover:bg-elevated/60">
+          <li v-for="item in section.items" :key="keyOf(item)" class="flex items-center border-b border-default last:border-b-0 hover:bg-elevated/60">
+            <RouterLink :to="routeForRequest(item.provider, item.repo, item.number)" class="min-w-0 flex flex-1 items-start gap-3 px-4 py-3">
               <PrStatusIcon :state="item.draft ? 'draft' : 'open'" class="mt-0.5 size-4" />
               <span class="min-w-0 flex flex-1 flex-col gap-1">
                 <span class="break-words text-sm font-medium">{{ item.title }}</span>
@@ -197,11 +222,14 @@ const isShipping = (item: RequestItem) => runs.value.some(run => isActive(run) &
                   </template>
                 </span>
               </span>
-              <span class="shrink-0 text-xs leading-5 text-muted">
-                <span v-if="isShipping(item)" class="text-primary">Shipping</span>
-                <time v-else :datetime="item.updatedAt">{{ formatTimeAgo(new Date(item.updatedAt), 'en') }}</time>
-              </span>
+              <time :datetime="item.updatedAt" class="shrink-0 self-center text-xs text-muted">{{ formatTimeAgo(new Date(item.updatedAt), 'en') }}</time>
             </RouterLink>
+            <span v-if="section.items.some(other => !other.draft)" class="w-18 flex shrink-0 justify-end pr-4 text-xs">
+              <span v-if="shippingState(item)" role="status" class="text-primary">{{ shippingState(item) }}</span>
+              <UButton v-else-if="!item.draft" color="neutral" variant="outline" size="xs" :loading="starting.has(keyOf(item))" :title="`Merge into ${item.target}`" :aria-label="`Ship ${requestMark(item.provider, item.number)} into ${item.target}`" @click="ship(item)">
+                Ship
+              </UButton>
+            </span>
           </li>
         </ul>
       </section>
@@ -218,7 +246,7 @@ const isShipping = (item: RequestItem) => runs.value.some(run => isActive(run) &
                 <span class="break-words text-sm font-medium">{{ item.title }}</span>
                 <span class="break-all text-xs text-muted">{{ item.repo }} · {{ item.branch }}</span>
               </span>
-              <time :datetime="item.updatedAt" class="shrink-0 text-xs leading-5 text-muted">{{ formatTimeAgo(new Date(item.updatedAt), 'en') }}</time>
+              <time :datetime="item.updatedAt" class="shrink-0 self-center text-xs text-muted">{{ formatTimeAgo(new Date(item.updatedAt), 'en') }}</time>
             </RouterLink>
           </li>
         </ul>

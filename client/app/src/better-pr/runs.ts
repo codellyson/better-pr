@@ -22,6 +22,13 @@ export async function loadRuns(): Promise<void> {
   }
 }
 
+/** Starts merging exactly `headSHA`; the server refuses if newer commits arrived. */
+export async function startRun(request: { provider: Provider, repo: string, number: number, headSHA: string, destination: Run['destination'], confirmProduction?: true, promoteTo?: string, devSHA?: string, prodSHA?: string }): Promise<void> {
+  const started = await api<Run>('/api/runs', 'POST', request)
+  runs.value = [started, ...runs.value]
+  void loadRuns()
+}
+
 /** Keeps `runs` fresh: closely while something is moving, loosely otherwise. Returns a stop function. */
 export function watchRuns(): () => void {
   return poll(loadRuns, () => runs.value.some(isActive) ? 4_000 : 15_000).stop

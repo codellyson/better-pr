@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import type { RequestRef } from '../source-routes'
 import type { DiffsStore } from '../stores/types'
-import type { BranchPreview, RequestStatus, Run } from './api'
+import type { BranchPreview, RequestStatus } from './api'
 import { useElementSize } from '@vueuse/core'
 import { computed, onScopeDispose, ref, useTemplateRef, watch, watchEffect } from 'vue'
 import { api, messageOf, requestQuery } from './api'
 import { poll } from './poll'
 import NextBranchDialog from './NextBranchDialog.vue'
 import RunLine from './RunLine.vue'
-import { isActive, loadRuns, nowDoing, runs, tookOf, useClock } from './runs'
+import { isActive, loadRuns, nowDoing, runs, startRun, tookOf, useClock } from './runs'
 import { verdictOf } from './verdict'
 
 const props = defineProps<{ store: DiffsStore, request: RequestRef }>()
@@ -54,13 +54,11 @@ const left = computed(() => props.store.diff!.files.filter(file => !props.store.
 
 async function ship(destination: 'dev' | 'prod', preview?: BranchPreview, promoteTo?: string) {
   const { provider, repo, number } = props.request
-  const started = await api<Run>('/api/runs', 'POST', {
+  await startRun({
     provider, repo, number: Number(number), destination,
     headSHA: props.store.diff!.head!.sha,
     ...(preview ? { confirmProduction: true, promoteTo, devSHA: preview.devSHA, prodSHA: preview.prodSHA } : {}),
   })
-  runs.value = [started, ...runs.value]
-  void loadRuns()
 }
 
 async function act(task: () => Promise<unknown>) {
