@@ -31,7 +31,7 @@ To try everything without real accounts, run `npm run demo` and open `http://loc
 
 ## Cloudflare deployment
 
-`better-pr.kreativekorna.com` is set up to run on a Cloudflare Worker with one SQLite-backed Durable Object for workspace state and run alarms. `cloudflare.config.ts` declares the custom domain and bindings. Run `npm run build` to validate the Worker bundle. `npm run deploy` publishes it after `cf auth login`; production secrets can be supplied with `cf deploy --secrets-file /path/to/secrets.json`.
+`better-pr.kreativekorna.com` is set up to run on a Cloudflare Worker with one SQLite-backed Durable Object for workspace state and run alarms. `cloudflare.config.ts` declares the custom domain and bindings. Run `npm run build` to validate the Worker bundle. Merging to `main` tests and deploys it from GitHub, using the repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. To deploy by hand instead, `npm run deploy` publishes it after `cf auth login`; production secrets can be supplied with `cf deploy --secrets-file /path/to/secrets.json`.
 
 The deployed Worker requires `TOKEN_ENCRYPTION_KEY` (32 random bytes in base64). To let people connect a code host, create a [GitHub OAuth app](https://github.com/settings/applications/new) or open [GitLab Applications](https://gitlab.com/-/user_settings/applications) and add a new application. Use `https://better-pr.kreativekorna.com` as the homepage and the matching callback below:
 
