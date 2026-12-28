@@ -1,5 +1,5 @@
 # Every pull request is tested and built. Every merge to main is also deployed to better-pr.kreativekorna.com,
-# and then released as a Mac app if it brought a new version number.
+# and then released as a Mac app if it changed anything inside the app.
 #
 # Needs two repository secrets: CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
 
@@ -25,6 +25,10 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || 'none' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the version comes from the tags
+
+      - run: .github/version.sh
 
       - uses: pnpm/action-setup@v4
         with:
