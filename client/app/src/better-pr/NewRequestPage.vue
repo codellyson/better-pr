@@ -10,7 +10,7 @@ import { routeForRequest } from '../source-routes'
 import { api, messageOf, repoQuery } from './api'
 import AppNav from './AppNav.vue'
 import BranchSelect from './BranchSelect.vue'
-import { draftFrom } from './new-request'
+import { branchesLike, draftFrom, targetFor } from './new-request'
 import { loadRuns, runs } from './runs'
 import { session } from './session'
 
@@ -40,29 +40,63 @@ const draft = ref(false)
 const error = ref('')
 const busy = ref<'create' | 'merge' | false>(false)
 const canMerge = ref(false)
+const defaultBranch = ref<string>()
+/** What this person keeps in this repository. Unknown until it loads. */
+const targets = ref<Record<string, string>>()
 // The branch the inbox sent them here with, used once.
 let suggested = asking && typeof route.query.from === 'string' ? route.query.from : undefined
 
+// Filled in for the person, until they pick another one themselves.
+let preselected: string | undefined
+function preselect() {
+  if (to.value === preselected || to.value === from.value)
+    to.value = preselected = targetFor(from.value, targets.value ?? {}, defaultBranch.value)
+}
+watch(from, preselect)
+
 watch(where, async (repo) => {
   from.value = suggested
-  to.value = suggested = undefined
+  to.value = preselected = suggested = undefined
+  defaultBranch.value = targets.value = undefined
   canMerge.value = false
   if (!repo)
     return
   try {
-    const found = await api<{ defaultBranch: string, canMerge: boolean }>(`/api/repository?${repoQuery(repo)}`)
+    const found = await api<{ defaultBranch: string, canMerge: boolean, targets?: Record<string, string> }>(`/api/repository?${repoQuery(repo)}`)
     if (repo !== where.value)
       return
     canMerge.value = found.canMerge
-    // Slower than the person.
-    if (!to.value && found.defaultBranch !== from.value)
-      to.value = found.defaultBranch
+    defaultBranch.value = found.defaultBranch
+    targets.value = found.targets
+    preselect()
   }
   catch (reason) {
     if (repo === where.value)
       error.value = messageOf(reason)
   }
 }, { immediate: true })
+
+const alike = computed(() => from.value && branchesLike(from.value))
+const keeping = ref(false)
+const kept = computed(() => !!alike.value && targets.value?.[alike.value] === to.value)
+async function keep(on: boolean) {
+  const repo = where.value!, branches = alike.value!, target = to.value!
+  keeping.value = true
+  try {
+    await api('/api/targets', on ? 'POST' : 'DELETE', { ...repo, branches, target })
+    if (repo !== where.value)
+      return
+    const { [branches]: _, ...others } = targets.value!
+    targets.value = on ? { ...others, [branches]: target } : others
+    preselected = to.value
+  }
+  catch (reason) {
+    toast.add({ title: 'Could not save that', description: messageOf(reason), color: 'error' })
+  }
+  finally {
+    keeping.value = false
+  }
+}
 
 const commits = ref<Commit[]>()
 const comparing = ref(false)
@@ -151,11 +185,19 @@ async function create(andMerge = false) {
       </UFormField>
       <div v-if="where" class="grid gap-4 sm:grid-cols-2">
         <UFormField label="From">
-          <BranchSelect v-model="from" v-bind="where" :exclude="to" :disabled="!!busy" />
+          <BranchSelect v-model="from" v-bind="where" :disabled="!!busy" />
         </UFormField>
         <UFormField label="Into">
           <BranchSelect v-model="to" v-bind="where" :exclude="from" :disabled="!!busy" />
         </UFormField>
+        <UCheckbox
+          v-if="targets && from && to && from !== to"
+          :model-value="kept"
+          :label="`Always preselect ${to} for ${alike}${alike!.endsWith('/') ? ' branches' : ''}`"
+          :disabled="!!busy || keeping"
+          class="sm:col-span-2"
+          @update:model-value="keep($event === true)"
+        />
       </div>
 
       <LoadingState v-if="comparing" text="Comparing the branches…" />

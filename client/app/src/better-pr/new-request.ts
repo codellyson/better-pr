@@ -7,3 +7,13 @@ export function draftFrom(branch: string, commits: Commit[]): { title: string, d
   const words = branch.split('/').at(-1)!.replace(/[-_]+/g, ' ').trim()
   return { title: words.charAt(0).toUpperCase() + words.slice(1), description: commits.map(commit => `- ${commit.title}`).join('\n') }
 }
+
+/** The branches that share a preference: everything under the same prefix, such as `feat/`, or else this one branch. */
+export function branchesLike(branch: string): string {
+  return branch.includes('/') ? branch.slice(0, branch.indexOf('/') + 1) : branch
+}
+
+/** Where a branch goes unless the person says otherwise: where they keep sending ones like it, or else the default branch. */
+export function targetFor(from: string | undefined, targets: Record<string, string>, defaultBranch?: string): string | undefined {
+  return [from && targets[branchesLike(from)], defaultBranch].find(target => target && target !== from) || undefined
+}

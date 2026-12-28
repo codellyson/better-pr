@@ -137,7 +137,8 @@ async function route(req, res) {
 
   const begin = (provider, memberId, returnTo) => {
     for (const table of ['oauth_states', 'desktop_logins']) db.prepare(`DELETE FROM ${table} WHERE expires_at<?`).run(Date.now());
-    const state = randomToken(), nonce = randomToken(), verifier = randomToken(), expires = Date.now() + 600_000;
+    // One per browser, not per attempt: a second tab must not cut off the sign-in in the first.
+    const nonce = readCookie(req, 'better_pr_oauth') || randomToken(), state = randomToken(), verifier = randomToken(), expires = Date.now() + 600_000;
     db.prepare('INSERT INTO oauth_states VALUES(?,?,?,?,?,?,?)').run(digest(state), digest(nonce), provider, memberId, returnTo, verifier, expires);
     return { state, expires, url: oauthURL(provider, config, state, verifier),
       headers: { 'Set-Cookie': cookie('better_pr_oauth', nonce, { maxAge: 600, secure }) } };
@@ -374,7 +375,22 @@ async function route(req, res) {
     const provider = url.searchParams.get('provider'), repo = url.searchParams.get('repo');
     requireRepo(provider, repo);
     const [branch, access] = await Promise.all([defaultBranch(ctx, user.id, provider, repo), accessTo(ctx, user.id, provider, repo)]);
-    return send(res, 200, { defaultBranch: branch, canMerge: access === 'merge' });
+    const targets = db.prepare('SELECT branches,target FROM targets WHERE member_id=? AND provider=? AND path=?').all(user.id, provider, repo);
+    return send(res, 200, { defaultBranch: branch, canMerge: access === 'merge', targets: Object.fromEntries(targets.map(x => [x.branches, x.target])) });
+  }
+  if (path === '/api/targets' && ['POST', 'DELETE'].includes(req.method)) {
+    mutation(req, user);
+    const input = JSON.parse((await bodyOf(req)).toString('utf8'));
+    const { provider, repo } = input, branches = branchName(input.branches);
+    requireRepo(provider, repo);
+    if (req.method === 'DELETE') {
+      db.prepare('DELETE FROM targets WHERE member_id=? AND provider=? AND path=? AND branches=?').run(user.id, provider, repo, branches);
+      return send(res, 200, { ok: true });
+    }
+    const target = branchName(input.target, branches);
+    if (!followsOf(user).some(w => w.provider === provider && w.path === repo)) throw problem('You no longer follow that repository', 404);
+    db.prepare('INSERT OR REPLACE INTO targets(member_id,provider,path,branches,target) VALUES(?,?,?,?,?)').run(user.id, provider, repo, branches, target);
+    return send(res, 200, { ok: true });
   }
   if (path === '/api/compare' && req.method === 'GET') {
     const provider = url.searchParams.get('provider'), repo = url.searchParams.get('repo');
