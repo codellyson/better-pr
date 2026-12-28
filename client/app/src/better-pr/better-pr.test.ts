@@ -3,7 +3,7 @@ import type { ReviewResponse } from './source'
 import { describe, expect, it } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { refFromRoute, REQUEST_PATH, routeForRequest } from '../source-routes'
-import { draftFrom } from './new-request'
+import { draftFrom, targetFor } from './new-request'
 import { headOf, nowDoing, stationsOf, tookOf } from './runs'
 import { session } from './session'
 import { createRequestSource, toPayload } from './source'
@@ -101,4 +101,12 @@ it('moves a run forward only, and names the check it waits for', () => {
   expect(nowDoing(at('waiting_target', some)).text).toBe('In main. 1 of 3 checks passed')
   expect(nowDoing(at('done', [], { outcome: 'live_prod', promote_to: 'release' })).text).toBe('Merged into release')
   expect([48_000, 3_725_000].map(tookOf)).toEqual(['0:48', '1:02:05'])
+})
+
+it('preselects where branches like this one go', () => {
+  const targets = { 'dev': 'prd', 'staging': 'master', 'feat/': 'dev', 'release/': 'release/next' }
+  const into = (from?: string) => targetFor(from, targets, 'main')
+  expect(['dev', 'staging', 'feat/cart', 'feat/cart/totals'].map(into)).toEqual(['prd', 'master', 'dev', 'dev'])
+  expect(['fix/cart', 'feat', undefined, 'release/next'].map(into)).toEqual(['main', 'main', 'main', 'main'])
+  expect(into('main')).toBeUndefined()
 })

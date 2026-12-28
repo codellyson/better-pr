@@ -29,6 +29,11 @@ const SCHEMA = `
       member_id TEXT NOT NULL REFERENCES members(id), provider TEXT NOT NULL,
       path TEXT NOT NULL, PRIMARY KEY(member_id, provider, path)
     );
+    -- Where someone's new requests go: branches is one branch, or everything under a prefix such as feat/.
+    CREATE TABLE IF NOT EXISTS targets (
+      member_id TEXT NOT NULL REFERENCES members(id), provider TEXT NOT NULL, path TEXT NOT NULL,
+      branches TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY(member_id, provider, path, branches)
+    );
     -- expected_dev_sha and expected_prod_sha are the heads of target and promote_to, whatever those are called.
     CREATE TABLE IF NOT EXISTS runs (
       id TEXT PRIMARY KEY, provider TEXT NOT NULL, repo TEXT NOT NULL, number INTEGER NOT NULL,

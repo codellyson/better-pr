@@ -215,6 +215,21 @@ test('a request into main merges there, and can carry on to any branch found by 
   assert.equal(gitlab.state.branches.prd, 'e'.repeat(40));
 });
 
+test('each person keeps where their new requests go, per repository', async t => {
+  const { desktop } = await setup(t);
+  const ada = await desktop('ada'), sam = await desktop('sam'), app = { provider: 'gitlab', repo: 'team/app' };
+  const kept = async call => (await (await call('/api/repository?provider=gitlab&repo=team%2Fapp')).json()).targets;
+  assert.deepEqual(await kept(ada), {});
+  for (const [branches, target] of [['dev', 'main'], ['dev', 'prd'], ['feat/', 'dev']])
+    assert.equal((await ada('/api/targets', 'POST', { ...app, branches, target })).status, 200);
+  assert.deepEqual(await kept(ada), { dev: 'prd', 'feat/': 'dev' });
+  assert.deepEqual(await kept(sam), {});
+  assert.equal((await ada('/api/targets', 'POST', { ...app, branches: 'dev', target: 'dev' })).status, 400);
+  assert.equal((await ada('/api/targets', 'POST', { ...app, repo: 'team/other', branches: 'dev', target: 'prd' })).status, 404);
+  await ada('/api/targets', 'DELETE', { ...app, branches: 'dev' });
+  assert.deepEqual(await kept(ada), { 'feat/': 'dev' });
+});
+
 test('a new request opens from one branch into another, ready to review', async t => {
   const { gitlab, desktop } = await setup(t);
   const call = await desktop(), where = 'provider=gitlab&repo=team%2Fapp';
