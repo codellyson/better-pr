@@ -1,6 +1,6 @@
 # Builds the Mac app and publishes its .dmg as a GitHub release.
-# Triggered by pushing a version tag that matches client/src-tauri/tauri.conf.json:
-#   git tag v0.2.0 && git push origin v0.2.0
+# deploy.yml runs it after each website deploy. It does nothing unless the version in client/src-tauri/tauri.conf.json
+# has no tag yet; the release creates that tag.
 #
 # Each release also carries latest.json and a signed .app.tar.gz, which installed apps update themselves from.
 # The app is ad-hoc signed, not notarized, so macOS warns on first open.
@@ -8,16 +8,30 @@
 name: release
 
 on:
-  push:
-    tags:
-      - "v*.*.*"
+  workflow_call:
 
 permissions:
   contents: write # tauri-action creates the release and uploads the dmg
 
-# No caches: one tag cannot read what another saved. No cargo test: it compiles the whole app again, so run it before tagging.
+# No cargo test: it compiles the whole app again, so run it before changing the version.
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.new.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: new
+        run: |
+          version=$(jq -r .version client/src-tauri/tauri.conf.json)
+          grep -qx "version = \"$version\"" client/src-tauri/Cargo.toml || { echo "::error::Cargo.toml is not at $version like tauri.conf.json"; exit 1; }
+          released=$(git ls-remote --tags origin "refs/tags/v$version")
+          if [ -z "$released" ]; then echo "tag=v$version" >> "$GITHUB_OUTPUT"; else echo "v$version is already released"; fi
+
   macos:
+    needs: version
+    if: needs.version.outputs.tag
     # Intel: arm64 Mac runners have gone unclaimed. It still builds for Apple silicon.
     runs-on: macos-15-intel
     steps:
@@ -49,8 +63,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
           projectPath: client
-          tagName: ${{ github.ref_name }}
-          releaseName: "better-pr ${{ github.ref_name }}"
+          tagName: ${{ needs.version.outputs.tag }}
+          releaseName: "better-pr ${{ needs.version.outputs.tag }}"
           releaseBody: |
             Download `better-pr_*_aarch64.dmg` (Apple silicon) and drag better-pr into Applications.
 
