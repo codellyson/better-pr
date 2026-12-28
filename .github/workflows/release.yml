@@ -1,6 +1,6 @@
 # Builds the Mac app and publishes its .dmg as a GitHub release.
-# deploy.yml runs it after each website deploy. It does nothing unless the version in client/src-tauri/tauri.conf.json
-# has no tag yet; the release creates that tag.
+# deploy.yml runs it after each website deploy. It does nothing unless something inside the app changed since the
+# last release. version.sh picks the version, and the release creates its tag.
 #
 # Each release also carries latest.json and a signed .app.tar.gz, which installed apps update themselves from.
 # The app is ad-hoc signed, not notarized, so macOS warns on first open.
@@ -13,29 +13,31 @@ on:
 permissions:
   contents: write # tauri-action creates the release and uploads the dmg
 
-# No cargo test: it compiles the whole app again, so run it before changing the version.
 jobs:
   version:
     runs-on: ubuntu-latest
     outputs:
-      tag: ${{ steps.new.outputs.tag }}
+      release: ${{ steps.new.outputs.release }}
+      shell: ${{ steps.new.outputs.shell }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the version comes from the tags
 
       - id: new
-        run: |
-          version=$(jq -r .version client/src-tauri/tauri.conf.json)
-          grep -qx "version = \"$version\"" client/src-tauri/Cargo.toml || { echo "::error::Cargo.toml is not at $version like tauri.conf.json"; exit 1; }
-          released=$(git ls-remote --tags origin "refs/tags/v$version")
-          if [ -z "$released" ]; then echo "tag=v$version" >> "$GITHUB_OUTPUT"; else echo "v$version is already released"; fi
+        run: .github/version.sh >> "$GITHUB_OUTPUT"
 
   macos:
     needs: version
-    if: needs.version.outputs.tag
+    if: needs.version.outputs.release
     # Intel: arm64 Mac runners have gone unclaimed. It still builds for Apple silicon.
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - run: .github/version.sh
 
       - uses: pnpm/action-setup@v4
         with:
@@ -55,6 +57,11 @@ jobs:
       - run: pnpm test && pnpm build
         working-directory: client
 
+      # Compiles the whole app a second time, so only when the shell itself changed.
+      - if: needs.version.outputs.shell
+        run: cargo test
+        working-directory: client/src-tauri
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -63,8 +70,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
           projectPath: client
-          tagName: ${{ needs.version.outputs.tag }}
-          releaseName: "better-pr ${{ needs.version.outputs.tag }}"
+          tagName: ${{ needs.version.outputs.release }}
+          releaseName: "better-pr ${{ needs.version.outputs.release }}"
           releaseBody: |
             Download `better-pr_*_aarch64.dmg` (Apple silicon) and drag better-pr into Applications.
 
