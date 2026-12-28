@@ -137,7 +137,8 @@ async function route(req, res) {
 
   const begin = (provider, memberId, returnTo) => {
     for (const table of ['oauth_states', 'desktop_logins']) db.prepare(`DELETE FROM ${table} WHERE expires_at<?`).run(Date.now());
-    const state = randomToken(), nonce = randomToken(), verifier = randomToken(), expires = Date.now() + 600_000;
+    // One per browser, not per attempt: a second tab must not cut off the sign-in in the first.
+    const nonce = readCookie(req, 'better_pr_oauth') || randomToken(), state = randomToken(), verifier = randomToken(), expires = Date.now() + 600_000;
     db.prepare('INSERT INTO oauth_states VALUES(?,?,?,?,?,?,?)').run(digest(state), digest(nonce), provider, memberId, returnTo, verifier, expires);
     return { state, expires, url: oauthURL(provider, config, state, verifier),
       headers: { 'Set-Cookie': cookie('better_pr_oauth', nonce, { maxAge: 600, secure }) } };

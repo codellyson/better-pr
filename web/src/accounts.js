@@ -41,6 +41,7 @@ function moveAccount(db, provider, from, to) {
   db.prepare('UPDATE runs SET started_by=? WHERE started_by=?').run(to, from);
   db.prepare('DELETE FROM follows WHERE member_id=?').run(from);
   db.prepare('DELETE FROM unfollows WHERE member_id=?').run(from);
-  db.prepare('DELETE FROM sessions WHERE member_id=?').run(from);
+  db.prepare('UPDATE OR IGNORE notices SET member_id=? WHERE member_id=?').run(to, from);
+  for (const table of ['notices', 'watchers', 'push_subscriptions', 'sessions']) db.prepare(`DELETE FROM ${table} WHERE member_id=?`).run(from);
   db.prepare('DELETE FROM members WHERE id=?').run(from);
 }

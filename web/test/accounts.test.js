@@ -21,6 +21,10 @@ test('someone who signed in with each account separately becomes one person', ()
   assert.notEqual(gitlab, github);
   db.prepare('INSERT INTO follows(member_id,provider,path,pinned) VALUES(?,?,?,1)').run(github, 'github', 'team/app');
   createRun(db, { ...run, memberId: github }); createSession(db, github);
+  // Everything better-pr keeps once someone has opened it and turned notifications on.
+  db.prepare('INSERT INTO watchers VALUES(?,1,1,NULL)').run(github);
+  db.prepare("INSERT INTO push_subscriptions VALUES('https://push','" + github + "','s','p','a')").run();
+  for (const [member, id] of [[gitlab, 'both'], [github, 'both'], [github, 'one']]) db.prepare("INSERT INTO notices VALUES(?,?,1,1,'t','b','/',0)").run(member, id);
 
   assert.equal(saveAccount(ctx, 'github', account('1', 'ada-gh'), gitlab), gitlab);
   assert.deepEqual(all('members', 'id, name'), [`${gitlab} ada`]);
@@ -28,6 +32,7 @@ test('someone who signed in with each account separately becomes one person', ()
   assert.deepEqual(all('follows', 'member_id, path, pinned'), [`${gitlab} team/app 1`]);
   assert.equal(db.prepare('SELECT started_by FROM runs').get().started_by, gitlab);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sessions').get().n, 0);
+  assert.deepEqual(all('notices', 'id, member_id'), [`both ${gitlab}`, `one ${gitlab}`]);
 });
 
 test('taking one account leaves a person their other one', () => {

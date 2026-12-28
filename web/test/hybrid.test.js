@@ -46,6 +46,16 @@ test('cancelling and provider failures go back to where sign-in started', async 
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM oauth_states').get().n + db.prepare('SELECT COUNT(*) AS n FROM desktop_logins').get().n, 0);
 });
 
+test('starting sign-in again in a second tab leaves the first one working', async t => {
+  const { base } = await setup(t);
+  const start = await fetch(`${base}/auth/start`, { method: 'POST', headers: { Origin: base }, body: JSON.stringify({ provider: 'gitlab' }) });
+  const jar = start.headers.getSetCookie()[0].split(';')[0];
+  const second = await fetch(`${base}/auth/start`, { method: 'POST', headers: { Origin: base, Cookie: jar }, body: JSON.stringify({ provider: 'gitlab' }) });
+  const approved = await fetch((await start.json()).url, { redirect: 'manual' });
+  const done = await fetch(approved.headers.get('location'), { redirect: 'manual', headers: { Cookie: second.headers.getSetCookie()[0].split(';')[0] } });
+  assert.equal(done.headers.get('location'), '/');
+});
+
 test('a callback opened in another browser signs nobody in', async t => {
   const { base, gitlab, db } = await setup(t);
   const start = await fetch(`${base}/auth/start`, { method: 'POST', headers: { Origin: base }, body: JSON.stringify({ provider: 'gitlab' }) });
