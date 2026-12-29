@@ -4,6 +4,9 @@ import { openUrl } from '@tauri-apps/plugin-opener'
 
 export const isDesktop = isTauri()
 
+/** The release page rather than the .dmg: it says how to get past macOS blocking the first open. */
+export const MAC_APP_URL = 'https://github.com/codellyson/better-pr/releases/latest'
+
 /** The session token lives in the Keychain and never reaches this page: Rust adds it to the request. */
 export function desktopRequest(path: string, method: string, body?: unknown): Promise<{ status: number, body: unknown }> {
   return invoke('api', { path, method, body: body ?? null })

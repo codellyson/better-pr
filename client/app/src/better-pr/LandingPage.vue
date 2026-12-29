@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useDocumentTitle } from '../composables/useDocumentTitle'
+import { MAC_APP_URL } from './desktop'
 import DiffCredit from './DiffCredit.vue'
 import groups from './landing/groups.webp'
 import inbox from './landing/inbox.webp'
@@ -30,9 +31,14 @@ const steps = [
         <img src="/favicon.svg" alt="" class="size-7">
         better-pr
       </span>
-      <UButton @click="toSignIn()">
-        Sign in
-      </UButton>
+      <div class="flex items-center gap-2">
+        <UButton :to="MAC_APP_URL" target="_blank" color="neutral" variant="outline" icon="i-ph-apple-logo-duotone" class="max-sm:hidden">
+          Download for Mac
+        </UButton>
+        <UButton @click="toSignIn()">
+          Sign in
+        </UButton>
+      </div>
     </header>
 
     <main>
