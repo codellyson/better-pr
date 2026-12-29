@@ -30,7 +30,7 @@ const steps = [
         <img src="/favicon.svg" alt="" class="size-7">
         better-pr
       </span>
-      <UButton color="neutral" variant="ghost" @click="toSignIn()">
+      <UButton @click="toSignIn()">
         Sign in
       </UButton>
     </header>
