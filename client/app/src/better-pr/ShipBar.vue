@@ -83,6 +83,12 @@ const setOpen = (open: boolean) => act(async () => {
   await check()
 })
 
+const canRunPipeline = computed(() => status.value?.provider === 'gitlab' && !status.value.merged && !closed.value && !outdated.value && status.value.checks.state !== 'pending')
+const runPipeline = () => act(async () => {
+  await api('/api/pipelines', 'POST', { provider: props.request.provider, repo: props.request.repo, number: Number(props.request.number) })
+  await check()
+})
+
 const reviews = computed(() => props.store.reviews)
 const mine = computed(() => !!reviews.value?.viewerLogin && reviews.value.viewerLogin === props.store.diff?.author?.name)
 /** This person's last word on it: a later comment does not take an approval back. */
@@ -150,6 +156,9 @@ const TONE = { good: 'bg-success', busy: 'bg-warning', bad: 'bg-error', muted: '
         </UButton>
         <UButton v-else-if="status && !status.merged" color="neutral" variant="ghost" :disabled="busy" @click="setOpen(false)">
           Close
+        </UButton>
+        <UButton v-if="canRunPipeline" color="neutral" :variant="verdict!.canShip ? 'ghost' : 'outline'" :disabled="busy" @click="runPipeline()">
+          {{ status!.checks.state === 'missing' ? 'Run pipeline' : 'Run pipeline again' }}
         </UButton>
         <span v-if="approved && !status?.merged" class="flex items-center gap-1 text-muted">
           <UIcon name="i-ph-check-circle-duotone" class="text-success" />You approved
