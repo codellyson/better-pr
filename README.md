@@ -5,6 +5,7 @@ Review and merge GitHub pull requests and GitLab merge requests from one inbox, 
 - See every open request in the repositories you follow, and pin the ones you use most.
 - Read a request by what it changes, comment and approve.
 - Merge into its branch, and carry on into a second branch if you want. better-pr waits for the checks.
+- Run a GitLab pipeline on any branch, or run a request's pipeline again.
 - Open and close requests.
 - Get notified about new requests, comments, approvals and merges.
 

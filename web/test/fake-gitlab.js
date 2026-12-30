@@ -14,7 +14,7 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
   const state = {
     person: user, people: structuredClone(PEOPLE), sessions: new Map(), refreshes: 0,
     merged: false, branches: { dev: sha('d'), prd: sha('e'), main: sha('d'), 'release/1.0': sha('e'), 'feat/coupons': sha('5') }, pipelines: { [sha('a')]: -Infinity, [sha('d')]: -Infinity },
-    head: sha('a'), tokens: 0, mergeStatus: 'mergeable',
+    head: sha('a'), tokens: 0, mergeStatus: request.mergeStatus || 'mergeable', pipelineStatus: request.pipelineStatus, started: [], byHand: [],
     discussions: request.discussions || [], drafts: [], approvals: [], notes: 100,
     files: request.files || [
       { old_path: 'src/cart.js', new_path: 'src/cart.js', diff: '@@ -1,2 +1,2 @@\n const a = 1;\n-const b = 2;\n+const b = 3;\n' },
@@ -31,7 +31,7 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
     return { access_token: `token-${n}`, refresh_token: `refresh-${n}`, expires_in: 7200 };
   };
   const row = () => ({ iid: 12, title: request.title || 'Fix cart totals', description: request.description ?? 'Totals ignored the discount.',
-    web_url: `${url}/team/app/-/merge_requests/12`, source_branch: 'fix/cart', target_branch: target, sha: state.head,
+    web_url: `${url}/team/app/-/merge_requests/12`, source_branch: 'fix/cart', target_branch: target, source_project_id: state.fork ? 5 : 1, target_project_id: 1, sha: state.head,
     diff_refs: { base_sha: sha('b'), head_sha: state.head, start_sha: sha('d') }, draft: false,
     author: { username: user.username, avatar_url: null }, created_at: '2026-12-15T09:00:00Z', updated_at: state.touched || '2026-12-16T09:00:00Z',
     state: state.merged ? 'merged' : state.closed ? 'closed' : 'opened', detailed_merge_status: state.merged ? 'not_open' : state.mergeStatus,
@@ -166,14 +166,29 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
       const part = (Date.now() - Math.max(...Object.values(state.pipelines))) / pipelineMs;
       return send([['lint', 0.2], ['build', 0.45], ['unit tests', 0.7], ['e2e', 1]].map(([name, end], i, all) => ({ name, status: part >= end ? 'success' : i && part < all[i - 1][1] ? 'created' : 'running' })));
     }
+    // Like GitLab: a pipeline that the rules leave without jobs is refused, with the reason under `base`.
+    const starts = api === `${mr}/12/pipelines` ? 'merge_request_event' : api === '/projects/team%2Fapp/pipeline' ? 'api' : null;
+    if (starts && req.method === 'POST') {
+      if (me.access < 30) return send({ message: '403 Forbidden' }, 403);
+      if (state.noChecks || (starts === 'api' ? state.requestChecksOnly : state.pushChecksOnly)) return send({ message: { base: ['The rules configuration prevented any jobs from being added to the pipeline.'] } }, 400);
+      const ref = starts === 'api' ? JSON.parse(body).ref : 'request';
+      if (starts === 'api' && ref !== 'fix/cart' && !state.branches[ref]) return send({ message: { base: ['Reference not found'] } }, 400);
+      state.started.push(ref); state.byHand.unshift({ id: 901 + state.byHand.length, ref: starts === 'api' ? ref : 'refs/merge-requests/12/head', at: Date.now() });
+      if (state.branches[ref]) return send({ id: 901, status: 'created', source: starts }, 201);
+      state.pipelineStatus = undefined; state.mergeStatus = 'mergeable';
+      state.pipelineSource = starts; state.pipelines[state.head] = Date.now();
+      return send({ id: 901, status: 'created', source: starts }, 201);
+    }
     if (api === '/projects/team%2Fapp/pipelines') {
       if (!at.searchParams.has('sha')) {
         const rows = state.noChecks ? [] : [{ id: 1, ref: 'tmp/experiment' }, ...(state.pushChecksOnly ? [] : [{ id: 3, ref: 'fix/cart' }]), ...(state.requestChecksOnly ? [] : [{ id: 2, ref: target }])];
-        return send(rows.filter(x => !at.searchParams.has('ref') || x.ref === at.searchParams.get('ref')));
+        const shown = [...state.byHand.map(x => ({ id: x.id, ref: x.ref, created_at: new Date(x.at).toISOString(), status: Date.now() - x.at >= pipelineMs ? 'success' : 'running' })), ...rows]
+          .map(x => ({ status: 'success', created_at: '2026-12-16T09:00:00Z', web_url: `${url}/team/app/-/pipelines/${x.id}`, ...x }));
+        return send(shown.filter(x => !at.searchParams.has('ref') || x.ref === at.searchParams.get('ref')));
       }
       if (at.searchParams.get('sha') === sha('7')) return send(state.noChecks || state.pushChecksOnly ? [] : [{ id: 800, status: 'success' }]);
       const started = state.noChecks || (state.requestChecksOnly && at.searchParams.get('sha') === sha('c')) ? undefined : state.pipelines[at.searchParams.get('sha')];
-      return send(started === undefined ? [] : [{ id: 900, status: state.pipelineStatus || (Date.now() - started >= pipelineMs ? 'success' : 'running') }]);
+      return send(started === undefined ? [] : [{ id: 900, source: state.pipelineSource || 'push', status: state.pipelineStatus || (Date.now() - started >= pipelineMs ? 'success' : 'running') }]);
     }
     if (api === '/projects/team%2Fapp/repository/compare' && at.searchParams.get('to') === 'feat/coupons') return send({ commits: [{ id: state.branches['feat/coupons'], title: 'Add coupon codes', message: 'Add coupon codes\n\nOne per order.' }] });
     if (api === '/projects/team%2Fapp/repository/compare') return send({ commits: [{ id: sha('f'), title: `Earlier change on ${target}`, message: `Earlier change on ${target}\n\nWhy it changed.` }] });

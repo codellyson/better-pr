@@ -432,6 +432,58 @@ test('a run says which check it is waiting for', async t => {
   assert.deepEqual(run.checks.map(x => [x.name, x.state]), [['lint', 'pending'], ['build', 'pending'], ['unit tests', 'pending'], ['e2e', 'pending']]);
 });
 
+test('a failed pipeline is run again the way it ran before, or the only way the project allows', async t => {
+  const { gitlab: { state }, desktop } = await setup(t, { pipelineMs: 60_000 });
+  const call = await desktop(), checks = async () => (await (await call(`/api/status?${request}`)).json()).checks.state;
+  const run = () => call('/api/pipelines', 'POST', { provider: 'gitlab', repo: 'team/app', number: 12 });
+  state.pipelineStatus = 'failed';
+  assert.equal(await checks(), 'failed');
+  assert.equal((await run()).status, 201);
+  assert.equal(await checks(), 'pending');
+  state.pipelineSource = 'merge_request_event'; await run();
+  assert.deepEqual(state.started.splice(0), ['fix/cart', 'request']);
+
+  state.pushChecksOnly = true; await run();
+  Object.assign(state, { pushChecksOnly: false, requestChecksOnly: true }); await run();
+  assert.deepEqual(state.started.splice(0), ['fix/cart', 'request']);
+
+  Object.assign(state, { fork: true, requestChecksOnly: false, pushChecksOnly: true });
+  assert.equal((await run()).status, 400);
+  assert.deepEqual(state.started, [], 'a fork never starts a branch here that shares its name');
+});
+
+test('a pipeline runs by hand on any branch, and shows up in the list', async t => {
+  const { gitlab: { state }, desktop } = await setup(t, { pipelineMs: 60_000 });
+  const call = await desktop(), run = branch => call('/api/pipelines', 'POST', { provider: 'gitlab', repo: 'team/app', branch });
+  assert.equal((await run('release/1.0')).status, 201);
+  await call('/api/pipelines', 'POST', { provider: 'gitlab', repo: 'team/app', number: 12 });
+  const { items } = await (await call('/api/pipelines?provider=gitlab&repo=team%2Fapp')).json();
+  assert.deepEqual(items.slice(0, 3).map(x => [x.branch, x.request, x.state]), [['fix/cart', undefined, 'pending'], ['release/1.0', undefined, 'pending'], ['tmp/experiment', undefined, 'passed']]);
+  state.byHand.unshift({ id: 950, ref: 'refs/merge-requests/12/head', at: 0 });
+  assert.equal((await (await call('/api/pipelines?provider=gitlab&repo=team%2Fapp')).json()).items[0].request, 12);
+  const gone = await run('fix/gone');
+  assert.deepEqual([gone.status, (await gone.json()).error], [400, 'Reference not found']);
+  assert.equal((await run('')).status, 400);
+  state.people[0].access = 20;
+  assert.equal((await run('dev')).status, 403);
+  assert.deepEqual(state.started, ['release/1.0', 'fix/cart']);
+});
+
+test('a pipeline that cannot start says why', async t => {
+  const { gitlab: { state }, desktop } = await setup(t);
+  const call = await desktop(), run = async (provider = 'gitlab') => {
+    const res = await call('/api/pipelines', 'POST', { provider, repo: 'team/app', number: 12 });
+    return [res.status, (await res.json()).error];
+  };
+  state.noChecks = true;
+  assert.deepEqual(await run(), [400, 'The rules configuration prevented any jobs from being added to the pipeline.']);
+  state.people[0].access = 20;
+  assert.deepEqual(await run(), [403, 'Your GitLab account may not run pipelines in this repository.']);
+  state.closed = true;
+  assert.deepEqual(await run(), [409, 'The request is no longer open']);
+  assert.equal((await run('github'))[0], 400);
+});
+
 test('a request closes and reopens, but not while it is being merged', async t => {
   const { desktop } = await setup(t);
   const call = await desktop(), set = open => call('/api/requests', 'PATCH', { provider: 'gitlab', repo: 'team/app', number: 12, open });

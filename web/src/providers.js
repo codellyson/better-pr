@@ -64,10 +64,10 @@ async function refreshNow(identity, db, cipher, config) {
       data.expires_in ? Date.now() + data.expires_in * 1000 : null, provider, identity.provider_id);
 }
 
-// GitHub keeps the useful part under `errors` ("Validation Failed" is the message); GitLab may send a list.
+// GitHub keeps the useful part under `errors` ("Validation Failed" is the message); GitLab may send a list, or lists by field.
 function reasonIn(value) {
   const details = Array.isArray(value?.errors) ? value.errors.map(x => x?.message).filter(Boolean) : [];
-  return details.join(' ') || [value?.message].flat().filter(x => typeof x === 'string').join(' ') || value?.error;
+  return details.join(' ') || [value?.message].flatMap(x => x && typeof x === 'object' ? Object.values(x).flat() : x).filter(x => typeof x === 'string').join(' ') || value?.error;
 }
 
 export async function api(...args) { return (await call(...args)).value; }
@@ -329,6 +329,8 @@ export async function getFile(ctx, memberId, provider, repo, path, ref) {
   return Buffer.from(row.content, 'base64').toString('utf8');
 }
 
+const pipelineState = status => ({ success: 'passed', failed: 'failed', canceled: 'failed', manual: 'manual', skipped: 'skipped' })[status] || 'pending';
+
 export async function checks(ctx, memberId, provider, repo, sha) {
   if (provider === 'github') {
     const [status, runs] = await Promise.all([
@@ -342,8 +344,7 @@ export async function checks(ctx, memberId, provider, repo, sha) {
   const rows = await api(ctx.db, ctx.cipher, ctx.config, memberId, provider, `/projects/${enc(repo)}/pipelines?sha=${sha}&per_page=20`);
   const pipeline = rows[0];
   if (!pipeline) return { state: 'missing', entries: [] };
-  const state = ['success'].includes(pipeline.status) ? 'passed' : ['failed', 'canceled'].includes(pipeline.status) ? 'failed' :
-    pipeline.status === 'manual' ? 'manual' : pipeline.status === 'skipped' ? 'skipped' : 'pending';
+  const state = pipelineState(pipeline.status);
   const whole = [{ name: `Pipeline #${pipeline.id}`, state, raw: pipeline.status }];
   if (state !== 'pending') return { state, entries: whole };
   // Only names what is still running; the pipeline itself decides, so failing to read its jobs changes nothing.
@@ -351,6 +352,44 @@ export async function checks(ctx, memberId, provider, repo, sha) {
   const entries = jobs.filter(x => x.status !== 'manual').map(x => ({ name: x.name, running: x.status === 'running',
     state: ['success', 'skipped'].includes(x.status) || (x.status === 'failed' && x.allow_failure) ? 'passed' : ['failed', 'canceled'].includes(x.status) ? 'failed' : 'pending' }));
   return { state, entries: entries.length ? entries : whole };
+}
+
+/** The latest GitLab pipelines of a repository, whatever they ran for. */
+export async function listPipelines(ctx, memberId, repo) {
+  const rows = await api(ctx.db, ctx.cipher, ctx.config, memberId, 'gitlab', `/projects/${enc(repo)}/pipelines?per_page=15`);
+  return rows.map(x => ({ id: x.id, branch: x.ref, request: Number(x.ref.match(/^refs\/merge-requests\/(\d+)\//)?.[1]) || undefined,
+    state: pipelineState(x.status), status: x.status, url: x.web_url, createdAt: x.created_at }));
+}
+
+async function startPipeline(ctx, memberId, path, body) {
+  try { return await api(ctx.db, ctx.cipher, ctx.config, memberId, 'gitlab', path, { method: 'POST', body: JSON.stringify(body) }); }
+  catch (error) {
+    if (error.status === 403) throw new ProviderError('Your GitLab account may not run pipelines in this repository.', 403);
+    throw error;
+  }
+}
+
+/** Starts a pipeline on the latest commit of a GitLab branch. */
+export const runOnBranch = (ctx, memberId, repo, branch) => startPipeline(ctx, memberId, `/projects/${enc(repo)}/pipeline`, { ref: branch });
+
+/** Starts a pipeline on a GitLab request's latest commit. */
+export async function runOnRequest(ctx, memberId, repo, number) {
+  const at = `/projects/${enc(repo)}`, get = path => api(ctx.db, ctx.cipher, ctx.config, memberId, 'gitlab', at + path);
+  const row = await get(`/merge_requests/${number}`);
+  if (row.state !== 'opened') throw new ProviderError('The request is no longer open', 409);
+  const [last] = await get(`/pipelines?sha=${row.sha}&per_page=1`);
+  const onRequest = () => startPipeline(ctx, memberId, `${at}/merge_requests/${number}/pipelines`, {}), onBranch = () => runOnBranch(ctx, memberId, repo, row.source_branch);
+  // A project may run its jobs on requests, on branches or on both, so the last pipeline is repeated before the other kind is tried.
+  let ways = last && last.source !== 'merge_request_event' ? [onBranch, onRequest] : [onRequest, onBranch];
+  // A fork's branch is not in this repository, where another one may share its name.
+  if (row.source_project_id !== row.target_project_id) ways = [onRequest];
+  for (const run of ways) {
+    try { return await run(); }
+    catch (error) {
+      // 400 is how GitLab says that its rules leave this kind of pipeline without jobs.
+      if (error.status !== 400 || run === ways.at(-1)) throw error;
+    }
+  }
 }
 
 /** Whether checks normally run here: on a 'request' into the branch, or on a 'push' to it. Unsure means yes. */

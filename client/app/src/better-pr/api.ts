@@ -62,6 +62,9 @@ export interface Run {
   events: { at: number, state: string, message: string }[]
 }
 
+/** A GitLab pipeline. `status` is GitLab's own word, and `request` the number of the request it ran for, if any. */
+export interface Pipeline { id: number, branch: string, request?: number, state: Exclude<CheckState, 'missing'>, status: string, url: string, createdAt: string }
+
 /** A branch this person pushed that has no request yet. */
 export interface PushedBranch { provider: Provider, repo: string, branch: string, title: string, updatedAt: string }
 

@@ -50,9 +50,14 @@ async function resume(preview: BranchPreview) {
 <template>
   <AppNav />
   <main class="page flex flex-col gap-6 py-6">
-    <h1 class="flex min-h-8 items-center text-lg font-semibold">
-      Activity
-    </h1>
+    <div class="flex items-center justify-between gap-2">
+      <h1 class="flex min-h-8 items-center text-lg font-semibold">
+        Activity
+      </h1>
+      <UButton v-if="session?.watches?.some(watch => watch.provider === 'gitlab')" to="/pipelines" color="neutral" variant="outline" icon="i-ph-play-duotone">
+        Run pipeline
+      </UButton>
+    </div>
     <p v-if="runsError" class="text-sm text-error" role="alert">
       {{ runsError }}
     </p>
