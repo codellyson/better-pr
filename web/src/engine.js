@@ -9,7 +9,7 @@ const cannotMerge = item => `The provider cannot merge this request (${item.merg
 export const heldByChecks = (item, check) => ['blocked', 'ci_must_pass'].includes(item.mergeStatus) && ['pending', 'missing'].includes(check.state);
 
 export function gate(item, check) {
-  if (item.draft) return 'This request is a draft. Mark it ready on the provider first.';
+  if (item.draft) return 'This request is a draft. Mark it ready first.';
   if (check.state === 'failed') return 'A required check failed. Fix it and push a new commit.';
   // The provider has the last word on whether these stand in the way.
   if (item.mergeable === true && ['manual', 'skipped'].includes(check.state)) return null;

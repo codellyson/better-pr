@@ -484,6 +484,19 @@ test('a pipeline that cannot start says why', async t => {
   assert.equal((await run('github'))[0], 400);
 });
 
+test('a draft is marked ready, and can merge', async t => {
+  const { gitlab: { state }, desktop } = await setup(t);
+  const call = await desktop(), draft = async () => !!(await (await call(`/api/status?${request}`)).json()).draft;
+  for (const title of ['Draft: Fix cart totals', '[draft] Draft: Fix cart totals', '(Draft)Fix cart totals']) {
+    state.title = title;
+    assert.equal(await draft(), true);
+    assert.equal((await call('/api/runs', 'POST', ship)).status, 409);
+    assert.equal((await call('/api/requests', 'PATCH', { provider: 'gitlab', repo: 'team/app', number: 12, ready: true })).status, 200);
+    assert.deepEqual([await draft(), state.title], [false, 'Fix cart totals']);
+  }
+  assert.equal((await call('/api/runs', 'POST', ship)).status, 201);
+});
+
 test('a request closes and reopens, but not while it is being merged', async t => {
   const { desktop } = await setup(t);
   const call = await desktop(), set = open => call('/api/requests', 'PATCH', { provider: 'gitlab', repo: 'team/app', number: 12, open });

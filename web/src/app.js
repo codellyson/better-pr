@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { createSession, sessionFor, createRun, transition } from './store.js';
 import { bearer, cookie, digest, randomToken, readCookie, requireSameOrigin, safeEqual, tokenCipher } from './security.js';
 import { saveAccount } from './accounts.js';
-import { accessTo, activeTeamRepositories, api, branchSHA, checks, compareBranches, createRequest, defaultBranch, exchangeCode, getFile, getRequest, getReview, gitlabPushes, listPipelines, listRepositories, oauthURL, openRequests, PROVIDER_NAME, providerUser, pushedBranches, runOnBranch, runOnRequest, searchBranches, setRequestOpen, usesChecks } from './providers.js';
+import { accessTo, activeTeamRepositories, api, branchSHA, checks, compareBranches, createRequest, defaultBranch, exchangeCode, getFile, getRequest, getReview, gitlabPushes, listPipelines, listRepositories, markReady, oauthURL, openRequests, PROVIDER_NAME, providerUser, pushedBranches, runOnBranch, runOnRequest, searchBranches, setRequestOpen, usesChecks } from './providers.js';
 import { changeDiscussion, getDiscussion } from './discussion.js';
 import { heldByChecks, makeEngine } from './engine.js';
 import { makeWatcher } from './notices.js';
@@ -324,7 +324,11 @@ async function route(req, res) {
     const input = JSON.parse((await bodyOf(req)).toString('utf8'));
     const { provider, repo } = input, number = Number(input.number);
     requireRepo(provider, repo);
-    if (!Number.isSafeInteger(number) || number <= 0 || typeof input.open !== 'boolean') throw problem('Invalid request');
+    if (!Number.isSafeInteger(number) || number <= 0 || (input.ready !== true && typeof input.open !== 'boolean')) throw problem('Invalid request');
+    if (input.ready) {
+      await markReady(ctx, user.id, provider, repo, number);
+      return send(res, 200, { ok: true });
+    }
     if (!input.open && db.prepare("SELECT 1 FROM runs WHERE provider=? AND repo=? AND number=? AND state NOT IN ('done','failed','stopped','needs_confirmation')").get(provider, repo, number))
       throw problem('This request is being merged. Stop the merge first.', 409);
     const changed = await setRequestOpen(ctx, user.id, provider, repo, number, input.open);

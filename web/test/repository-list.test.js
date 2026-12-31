@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createRequest, listRepositories, pushedBranches, searchBranches, usesChecks } from '../src/providers.js';
+import { createRequest, listRepositories, markReady, pushedBranches, searchBranches, usesChecks } from '../src/providers.js';
 
 test('GitHub repository listing pages through all accessible results', async () => {
   const originalFetch = globalThis.fetch;
@@ -58,6 +58,24 @@ test('a refused GitHub pull request says why, not just that it failed', async ()
     await assert.rejects(createRequest(ctx, 'person', 'github', 'team/app', { from: 'fix', to: 'main', title: 'Fix', description: 'Why', draft: true }),
       { message: 'A pull request already exists for team:fix.' });
     assert.deepEqual(sent, { title: 'Fix', head: 'fix', base: 'main', body: 'Why', draft: true });
+  } finally { globalThis.fetch = original; }
+});
+
+test('on GitHub, marks a draft ready, and says why when it may not', async () => {
+  const ctx = { db: { prepare: () => ({ get: () => ({ access_token: 'encrypted', expires_at: null }) }) },
+    cipher: { decrypt: () => 'token' }, config: { github: {}, gitlab: {} } };
+  const original = globalThis.fetch;
+  let sent, answer = { data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } };
+  globalThis.fetch = async (url, options) => {
+    if (!url.endsWith('/graphql')) return new Response(JSON.stringify({ node_id: 'PR_3', draft: true }));
+    sent = JSON.parse(options.body); return new Response(JSON.stringify(answer));
+  };
+  try {
+    await markReady(ctx, 'person', 'github', 'team/app', 3);
+    assert.match(sent.query, /markPullRequestReadyForReview/);
+    assert.deepEqual(sent.variables, { id: 'PR_3' });
+    answer = { data: null, errors: [{ type: 'FORBIDDEN', message: 'ada does not have the correct permissions' }] };
+    await assert.rejects(markReady(ctx, 'person', 'github', 'team/app', 3), { status: 403, message: 'ada does not have the correct permissions' });
   } finally { globalThis.fetch = original; }
 });
 

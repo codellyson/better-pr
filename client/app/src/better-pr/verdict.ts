@@ -27,7 +27,7 @@ export function verdictOf(status: RequestStatus): Verdict {
   if (status.state === 'closed')
     return no('Closed without merging', 'muted')
   if (status.draft)
-    return no(`Draft. Mark it ready on ${provider} first.`, 'muted')
+    return no('Draft. Mark it ready to merge it.', 'muted')
   if (status.checks.state === 'failed')
     return no(status.provider === 'gitlab' ? 'Checks failed. Push a fix, or run the pipeline again.' : 'Checks failed. Push a fix to ship this.')
   if (status.checks.state === 'manual' && !status.mergeable)
