@@ -1,4 +1,4 @@
-import { allPages, api, getRequest, ProviderError } from './providers.js';
+import { allPages, api, getRequest, graphql, ProviderError } from './providers.js';
 
 // Comments and approvals on one request, in the shape the review page draws (`ReviewData` in client/core).
 // Comment ids are the provider's own. A negative one is the other kind of comment, which has its own numbering
@@ -109,13 +109,6 @@ const githubPerson = user => user ? { login: user.login, avatarUrl: user.avatar_
 const githubSide = side => side === 'LEFT' ? 'deletions' : 'additions';
 const toGithubSide = side => side === 'deletions' ? 'LEFT' : 'RIGHT';
 const VERDICTS = { APPROVED: 'approved', CHANGES_REQUESTED: 'changes_requested', COMMENTED: 'commented', DISMISSED: 'dismissed' };
-
-// GraphQL answers 200 whatever happened, and only its errors say so.
-async function graphql(ctx, memberId, query, variables) {
-  const { data, errors } = await api(ctx.db, ctx.cipher, ctx.config, memberId, 'github', '/graphql', send('POST', { query, variables }));
-  if (errors?.length) throw new ProviderError(errors[0].message, errors[0].type === 'FORBIDDEN' ? 403 : 502);
-  return data;
-}
 
 async function readGitHub(ctx, memberId, repo, number) {
   const get = path => allPages(ctx, memberId, 'github', `/repos/${repo}${path}`);

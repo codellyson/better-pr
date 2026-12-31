@@ -14,7 +14,7 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
   const state = {
     person: user, people: structuredClone(PEOPLE), sessions: new Map(), refreshes: 0,
     merged: false, branches: { dev: sha('d'), prd: sha('e'), main: sha('d'), 'release/1.0': sha('e'), 'feat/coupons': sha('5') }, pipelines: { [sha('a')]: -Infinity, [sha('d')]: -Infinity },
-    head: sha('a'), tokens: 0, mergeStatus: request.mergeStatus || 'mergeable', pipelineStatus: request.pipelineStatus, started: [], byHand: [],
+    head: sha('a'), title: request.title || 'Fix cart totals', tokens: 0, mergeStatus: request.mergeStatus || 'mergeable', pipelineStatus: request.pipelineStatus, started: [], byHand: [],
     discussions: request.discussions || [], drafts: [], approvals: [], notes: 100,
     files: request.files || [
       { old_path: 'src/cart.js', new_path: 'src/cart.js', diff: '@@ -1,2 +1,2 @@\n const a = 1;\n-const b = 2;\n+const b = 3;\n' },
@@ -30,9 +30,9 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
     state.sessions.set(`token-${n}`, person); state.sessions.set(`refresh-${n}`, person);
     return { access_token: `token-${n}`, refresh_token: `refresh-${n}`, expires_in: 7200 };
   };
-  const row = () => ({ iid: 12, title: request.title || 'Fix cart totals', description: request.description ?? 'Totals ignored the discount.',
+  const row = () => ({ iid: 12, title: state.title, description: request.description ?? 'Totals ignored the discount.',
     web_url: `${url}/team/app/-/merge_requests/12`, source_branch: 'fix/cart', target_branch: target, source_project_id: state.fork ? 5 : 1, target_project_id: 1, sha: state.head,
-    diff_refs: { base_sha: sha('b'), head_sha: state.head, start_sha: sha('d') }, draft: false,
+    diff_refs: { base_sha: sha('b'), head_sha: state.head, start_sha: sha('d') }, draft: /^(draft:|\[draft\]|\(draft\))/i.test(state.title),
     author: { username: user.username, avatar_url: null }, created_at: '2026-12-15T09:00:00Z', updated_at: state.touched || '2026-12-16T09:00:00Z',
     state: state.merged ? 'merged' : state.closed ? 'closed' : 'opened', detailed_merge_status: state.merged ? 'not_open' : state.mergeStatus,
     merge_commit_sha: state.merged ? sha('c') : null, squash_commit_sha: null });
@@ -120,7 +120,7 @@ export async function startFakeGitLab({ port = 0, pipelineMs = 0, request = {}, 
       state.promotion.merged = true; state.branches[state.promotion.to] = sha('9'); state.pipelines[sha('9')] = Date.now();
       return send(promotionRow());
     }
-    if (api === `${mr}/12` && req.method === 'PUT') { state.closed = JSON.parse(body).state_event === 'close'; return send(row()); }
+    if (api === `${mr}/12` && req.method === 'PUT') { const change = JSON.parse(body); if (change.title) state.title = change.title; if (change.state_event) state.closed = change.state_event === 'close'; return send(row()); }
     if (api === `${mr}/12`) return send(row());
     if (api === `${mr}/13/diffs`) return paged(state.files);
     if (api === `${mr}/13/commits`) return paged([{ id: state.branches[state.promotion.from], title: state.promotion.title, message: state.promotion.title, author_name: 'Ada', created_at: '2026-12-15T09:00:00Z' }]);

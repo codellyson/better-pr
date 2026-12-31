@@ -101,6 +101,13 @@ async function call(db, cipher, config, memberId, provider, path, options = {}) 
   return { value, headers: res.headers };
 }
 
+// GraphQL answers 200 whatever happened, and only its errors say so.
+export async function graphql(ctx, memberId, query, variables) {
+  const { data, errors } = await api(ctx.db, ctx.cipher, ctx.config, memberId, 'github', '/graphql', { method: 'POST', body: JSON.stringify({ query, variables }) });
+  if (errors?.length) throw new ProviderError(errors[0].message, errors[0].type === 'FORBIDDEN' ? 403 : 502);
+  return data;
+}
+
 /** What the person's own account may do with a repository: 'merge', 'read', or nothing. Remembered for five minutes. */
 export async function accessTo(ctx, memberId, provider, repo) {
   const key = `${memberId}:${provider}:${repo}`, known = ctx.access.get(key);
@@ -475,6 +482,17 @@ export async function setRequestOpen(ctx, memberId, provider, repo, number, open
     ? [`/repos/${repo}/pulls/${number}`, { method: 'PATCH', body: JSON.stringify({ state: open ? 'open' : 'closed' }) }]
     : [`/projects/${enc(repo)}/merge_requests/${number}`, { method: 'PUT', body: JSON.stringify({ state_event: open ? 'reopen' : 'close' }) }];
   return normalize(provider, repo, await api(ctx.db, ctx.cipher, ctx.config, memberId, provider, path, body));
+}
+
+/** Takes a request out of draft. */
+export async function markReady(ctx, memberId, provider, repo, number) {
+  const path = provider === 'github' ? `/repos/${repo}/pulls/${number}` : `/projects/${enc(repo)}/merge_requests/${number}`;
+  const row = await api(ctx.db, ctx.cipher, ctx.config, memberId, provider, path);
+  // GitHub's REST API cannot do this.
+  if (provider === 'github') return graphql(ctx, memberId, 'mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{isDraft}}}', { id: row.node_id });
+  // On GitLab the title makes it a draft, in any of these ways and more than once.
+  const title = row.title.replace(/^(?:(?:draft:|\[draft\]|\(draft\))\s*)+/i, '');
+  return api(ctx.db, ctx.cipher, ctx.config, memberId, provider, path, { method: 'PUT', body: JSON.stringify({ title }) });
 }
 
 export async function findPromotion(ctx, memberId, run) {

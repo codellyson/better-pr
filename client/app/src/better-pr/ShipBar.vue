@@ -83,6 +83,12 @@ const setOpen = (open: boolean) => act(async () => {
   await check()
 })
 
+const markReady = () => act(async () => {
+  await api('/api/requests', 'PATCH', { provider: props.request.provider, repo: props.request.repo, number: Number(props.request.number), ready: true })
+  // The page's own title and icon say draft too.
+  await Promise.all([check(), props.store.refresh()])
+})
+
 const canRunPipeline = computed(() => status.value?.provider === 'gitlab' && !status.value.merged && !closed.value && !outdated.value && status.value.checks.state !== 'pending')
 const runPipeline = () => act(async () => {
   await api('/api/pipelines', 'POST', { provider: props.request.provider, repo: props.request.repo, number: Number(props.request.number) })
@@ -165,6 +171,9 @@ const TONE = { good: 'bg-success', busy: 'bg-warning', bad: 'bg-error', muted: '
         </span>
         <UButton v-else-if="reviews?.canWrite && !reviews.isLoading && !mine && !outdated && status?.state !== 'closed' && status && !status.merged" color="neutral" variant="outline" :disabled="busy" @click="approve()">
           {{ reviews.pendingCommentCount ? `Approve and send ${reviews.pendingCommentCount} ${reviews.pendingCommentCount === 1 ? 'comment' : 'comments'}` : 'Approve' }}
+        </UButton>
+        <UButton v-if="status?.draft && !status.merged && !closed" :loading="busy" :disabled="busy" @click="markReady()">
+          Mark ready
         </UButton>
         <UButton v-if="outdated" :loading="store.isLoading" @click="store.refresh()">
           Show new commits
